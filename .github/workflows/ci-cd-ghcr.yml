@@ -32,7 +32,7 @@ jobs:
       - run: |
           cd aivideo-backend
           pip install --no-cache-dir -r requirements.txt
-          pytest tests/ -q
+          PYTHONPATH=. python -m pytest tests/ -q
 
       - name: Frontend TypeScript check
         uses: actions/setup-node@v4
