@@ -1414,11 +1414,16 @@ def render_hosovimo_episode(
     )
 
 
-def _call_gemini_json(prompt: str, temperature: float = 0.45, timeout: int = 60) -> Dict[str, Any]:
+def _call_gemini_json(prompt: str, temperature: float = 0.45, timeout: int = 45) -> Dict[str, Any]:
     gk = settings.GEMINI_API_KEY
     if not gk:
         raise RuntimeError("Thiếu GEMINI_API_KEY trên server.")
-    model_candidates = [settings.GEMINI_MODEL or "gemini-2.5-flash", "gemini-2.5-flash", "gemini-2.0-flash"]
+    model_candidates = [
+        "gemini-3.5-flash-lite",
+        settings.GEMINI_MODEL or "gemini-4-hydrogen",
+        "gemini-4-hydrogen",
+        "gemini-3.1-flash-lite",
+    ]
     seen = set()
     last_err = None
     for m in model_candidates:
@@ -1430,16 +1435,21 @@ def _call_gemini_json(prompt: str, temperature: float = 0.45, timeout: int = 60)
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
         }
-        try:
-            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
-            return json.loads(txt)
-        except Exception as exc:
-            last_err = exc
-            logger.warning("Gemini JSON call (%s) failed: %s", m, exc)
+        for att in range(2):
+            try:
+                req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
+                return json.loads(txt)
+            except Exception as exc:
+                last_err = exc
+                logger.warning("Gemini JSON call (%s, att %d) failed: %s", m, att + 1, exc)
+                if att == 0 and any(code in str(exc) for code in ("429", "503")):
+                    time.sleep(2)
+                    continue
+                break
     raise RuntimeError(f"Không thể gọi Gemini: {last_err}")
 
 
