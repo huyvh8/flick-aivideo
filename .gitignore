@@ -14,7 +14,7 @@ scripts/
 outputs/
 *.tar.gz
 *.zip
-aivideo-backend/assets/hosovimo_*
+aivideo-backend/assets/hosovimo_ep*
 aivideo-backend/assets/audio/*.wav
 aivideo-backend/assets/audio/*.mp3
 *.mp4
