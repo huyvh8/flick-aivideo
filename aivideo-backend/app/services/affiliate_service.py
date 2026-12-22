@@ -260,6 +260,9 @@ class AffiliateService:
             "affiliate_url": aff_link,
             "storefront_url": bio_link,
             "cta_keyword": kw,
+            "comment_bait": comment_bait,
+            "hooks": hooks,
+            "reply_templates": replies,
             "viral_hooks_3s": hooks,
             "platforms": {
                 "tiktok": {
