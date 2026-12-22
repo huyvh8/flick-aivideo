@@ -1,0 +1,117 @@
+{
+  "episode_id": "03_V35_Nguoi_Hien_Bi_Loi_Dung",
+  "channel_name": "TRẠM SẠC NÃO",
+  "episode_tag": "TẬP 03",
+  "voice": "Enceladus",
+  "voice_style": "warm, deep, sharp, genuinely human Vietnamese male podcast host speaking directly to a close friend on a studio mic, brisk confident TikTok pacing, natural human breath and clear emotional punch, NOT news reader, NOT slow",
+  "cover_title": "NGƯỜI CÀNG HIỀN CÀNG BỊ LỢI DỤNG?",
+  "caption": "Tốt bụng mà không có ranh giới thì chỉ dễ bị bắt nạt 🐺⚡ Áp dụng ngay 3 quy tắc tâm lý này để lấy lại sự tôn trọng! #tamlyhoc #ranhgioi #phattrienbanthan #giaotiep #tramsacnao",
+  "pinned_comment": "Thú thật đi, bạn thuộc kiểu A (nhịn cho yên chuyện) hay B (nói thẳng mất lòng)? Gõ 1 chữ A hoặc B bên dưới xem phe nào đông hơn 👇🐺",
+  "emphasis_words": [
+    "BỊ LỢI DỤNG", "COI THƯỜNG", "MIỄN PHÍ", "LƯU NHANH", "BA RANH GIỚI",
+    "MỘT", "ĐỒNG Ý NGAY", "BA GIÂY", "HAI", "TỪ CHỐI", "KHÔNG TIỆN",
+    "BA", "RĂNG NANH", "BẮT NẠT", "GÕ A", "HOẶC B"
+  ],
+  "milestones": [
+    ["MỞ ĐẦU", 0],
+    ["LUẬT 1", 3],
+    ["LUẬT 2", 4],
+    ["LUẬT 3", 5],
+    ["A / B", 6]
+  ],
+  "scenes": [
+    {
+      "id": "hook",
+      "widget": "hook_punch",
+      "badge": "TÂM LÝ THỰC CHIẾN",
+      "accent": "crimson",
+      "pill": "SỰ THẬT PHŨ PHÀNG",
+      "title_top": "NGƯỜI CÀNG HIỀN",
+      "title_highlight": "CÀNG BỊ LỢI DỤNG?",
+      "meter_label": "MỨC ĐỘ ĐƯỢC TÔN TRỌNG",
+      "start_pct": 92,
+      "end_pct": 14,
+      "sub_warning": "Càng dễ dãi, người khác càng lấn tới",
+      "text": "Tại sao người càng hiền, càng hay giúp đỡ, lại càng dễ bị lợi dụng và coi thường?"
+    },
+    {
+      "id": "truth",
+      "widget": "myth_stack",
+      "badge": "GỐC RỄ TÂM LÝ",
+      "accent": "crimson",
+      "header": "Cái bẫy của sự quá tốt bụng",
+      "items": [
+        "Ai nhờ cũng gật đầu ngay lập tức",
+        "Sợ từ chối sẽ làm mất lòng người khác",
+        "Tự ôm phần thiệt về phía mình"
+      ],
+      "meter_label": "Giá trị bạn trong mắt họ",
+      "meter_pct": 0.12,
+      "verdict": "ĐỪNG BIẾN MÌNH THÀNH MIỄN PHÍ",
+      "text": "Không phải bạn yếu, mà bạn đang tự dạy họ rằng thời gian và cảm xúc của bạn hoàn toàn miễn phí."
+    },
+    {
+      "id": "fast_save",
+      "widget": "fast_save_bar",
+      "badge": "LƯU NHANH 3 GIÂY",
+      "accent": "gold",
+      "subtext": "Mở xem lại mỗi khi ngại từ chối",
+      "text": "Lưu nhanh ba giây kẻo trôi, rồi bật ngay ba ranh giới tâm lý này."
+    },
+    {
+      "id": "rule1",
+      "widget": "step_rule_card",
+      "badge": "QUY TẮC 1 / 3",
+      "accent": "gold",
+      "title": "KHÔNG ĐỒNG Ý NGAY",
+      "chip": "DỪNG ĐÚNG 3 GIÂY",
+      "bad_label": "NGƯỜI DỄ BỊ LỢI DỤNG",
+      "bad_text": "\"Ừ, để mình làm giùm cho ngay nhé!\"",
+      "good_label": "NGƯỜI CÓ RANH GIỚI",
+      "good_text": "\"Để mình xem lại lịch rồi báo sau.\"",
+      "takeaway": "Sự chờ đợi tạo ra giá trị",
+      "text": "Một: đừng đồng ý ngay lập tức. Khi ai đó nhờ vả, hãy dừng ba giây rồi nói: để mình xem lại lịch đã. Sự chờ đợi tạo ra giá trị."
+    },
+    {
+      "id": "rule2",
+      "widget": "step_rule_card",
+      "badge": "QUY TẮC 2 / 3",
+      "accent": "emerald",
+      "title": "TỪ CHỐI KHÔNG GIẢI THÍCH",
+      "chip": "NGẮN GỌN • DỨT KHOÁT",
+      "bad_label": "CÀNG THANH MINH CÀNG YẾU",
+      "bad_text": "\"Xin lỗi tại nhà mình đang bận, rồi mai...\"",
+      "good_label": "NÓI THẲNG 1 CÂU",
+      "good_text": "\"Hôm nay mình không tiện, bạn tự xử lý nhé.\"",
+      "takeaway": "Giải thích dài = tự lộ vẻ áy náy",
+      "text": "Hai: từ chối ngắn gọn, cấm giải thích dài dòng. Càng thanh minh càng lộ vẻ áy náy. Chỉ cần nói thẳng: hôm nay mình không tiện."
+    },
+    {
+      "id": "rule3",
+      "widget": "step_rule_card",
+      "badge": "QUY TẮC 3 / 3",
+      "accent": "crimson",
+      "title": "TỐT BỤNG PHẢI CÓ RĂNG NANH",
+      "chip": "GIÚP CÓ ĐIỀU KIỆN",
+      "bad_label": "HIỀN KHÔNG GIỚI HẠN",
+      "bad_text": "Cho đi vô điều kiện → Bị xem là hiển nhiên",
+      "good_label": "LƯƠNG THIỆN BẢN LĨNH",
+      "good_text": "Sẵn sàng giúp người biết điều, cắt gọn kẻ lấn tới",
+      "takeaway": "Không có răng nanh = dễ bị bắt nạt",
+      "text": "Ba: tốt bụng mà không có răng nanh thì không phải lương thiện, mà là dễ bị bắt nạt. Hãy chỉ tử tế với người biết trân trọng bạn."
+    },
+    {
+      "id": "debate",
+      "widget": "debate_ab_cta",
+      "badge": "CHỌN PHE NGAY",
+      "accent": "gold",
+      "header": "KHI BỊ NHỜ VẢ QUÁ ĐÀ, BẠN CHỌN?",
+      "opt_a_title": "NHỊN CHO YÊN CHUYỆN",
+      "opt_a_sub": "Cố chịu cho xong, đỡ mất lòng",
+      "opt_b_title": "NÓI THẲNG MẤT LÒNG",
+      "opt_b_sub": "Từ chối rõ ràng, giữ ranh giới",
+      "prompt": "GÕ ĐÚNG 1 CHỮ  A  HOẶC  B  BÊN DƯỚI",
+      "text": "Thú thật đi, lúc bị nhờ vả quá đà bạn chọn kiểu nào? A: nhịn cho yên chuyện, hay B: nói thẳng mất lòng? Gõ A hoặc B bên dưới!"
+    }
+  ]
+}

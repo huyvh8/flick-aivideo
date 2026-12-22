@@ -1,0 +1,39 @@
+# Secrets — NEVER commit
+.env
+.env.*
+aivideo-backend/.env
+aivideo-backend/.env.*
+aivideo-frontend/.env
+aivideo-frontend/.env.*
+!aivideo-backend/.env.example
+*.pem
+*.key
+
+# Local channel production scripts & heavy media — keep out of public repo
+scripts/
+outputs/
+*.tar.gz
+*.zip
+aivideo-backend/assets/hosovimo_*
+aivideo-backend/assets/audio/*.wav
+aivideo-backend/assets/audio/*.mp3
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.zip
+*.jpg
+*.jpeg
+*.png
+!aivideo-frontend/public/*.png
+!aivideo-frontend/public/*.svg
+
+# Build & runtime caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+aivideo-frontend/.next/
+.DS_Store

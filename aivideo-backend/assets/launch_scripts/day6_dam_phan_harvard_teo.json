@@ -1,0 +1,81 @@
+[
+  {
+    "beat_type": "hook",
+    "board_template": "cover",
+    "chapter_label": "Mở đầu",
+    "wrapper_top": "Đừng xem video AI nữa",
+    "wrapper_bottom": "Hãy xem hết 75 giây này",
+    "book_title": "Getting To Yes — Đàm Phán Kiểu Harvard",
+    "red_badge": "CHỈ TRONG 75 GIÂY",
+    "board_headline": "CHỦ NHÀ ĐÒI TĂNG 500K / TÈO GIỮ GIÁ BẰNG CÁCH NÀO?",
+    "voice": "Puck",
+    "style": "witty, sharp, friendly Vietnamese storyteller kicking off a relatable Saigon renting dilemma",
+    "text": "Cuối tháng chủ nhà nhắn tin đòi tăng tiền phòng trọ thêm năm trăm nghìn. Người bình thường sẽ cãi tay đôi rồi xách vali đi... <short pause> nhưng thằng Tèo đọc sách Harvard nên giữ nguyên được giá cũ.",
+    "visual_prompt": "Minimalist flat 2D black-and-white editorial cartoon on solid teal #0E5C63: chubby bald cartoon guy Tèo in grey shorts holding suitcase looking calm next to stern landlord holding price tag, thick black ink outlines, NO text"
+  },
+  {
+    "beat_type": "setup",
+    "board_template": "chalkboard",
+    "chapter_label": "Đọc cuốn sách gốc",
+    "wrapper_top": "Đừng xem video AI nữa",
+    "wrapper_bottom": "Hãy xem hết 75 giây này",
+    "book_title": "Getting To Yes — Đàm Phán Kiểu Harvard",
+    "red_badge": "SÁCH ĐÀM PHÁN HARVARD",
+    "board_headline": "ĐỪNG CÃI LẬP TRƯỜNG — HÃY TÌM LỢI ÍCH NGẦM",
+    "yellow_pill": "LẬP TRƯỜNG: TĂNG 500K ↔ KHÔNG TĂNG",
+    "olive_pill": "LỢI ÍCH NGẦM: CHỦ NHÀ SỢ PHÒNG TRỐNG & ĐỔI KHÁCH",
+    "voice": "Puck",
+    "style": "clear, clever Vietnamese book explainer breaking down Harvard negotiation simply",
+    "text": "Cuốn Getting To Yes của đại học Harvard chỉ ra nguyên tắc vàng: đừng bao giờ cãi nhau về con số. Hãy hỏi thứ chủ nhà thật sự sợ là gì. Họ không chỉ cần năm trăm nghìn... <short pause> họ sợ nhất là phòng trống một tháng mất trắng bốn triệu và gặp khách ở bẩn.",
+    "visual_prompt": "Minimalist flat 2D black-and-white editorial cartoon on dark charcoal #0F1112: bald cartoon guy with glasses holding magnifying glass inspecting a lightbulb above a tiny house icon, muted yellow and sage accents, NO text"
+  },
+  {
+    "beat_type": "clue",
+    "board_template": "chalkboard",
+    "chapter_label": "Bước 1: Chuẩn bị BATNA",
+    "wrapper_top": "Đừng xem video AI nữa",
+    "wrapper_bottom": "Hãy xem hết 75 giây này",
+    "book_title": "Getting To Yes — Đàm Phán Kiểu Harvard",
+    "board_headline": "LUÔN CÓ PHƯƠNG ÁN DỰ PHÒNG TRONG TÚI",
+    "yellow_pill": "ĐI XEM 2 PHÒNG BÊN CẠNH TRƯỚC KHI NÓI CHUYỆN",
+    "speech_bubble": "Hẻm kế bên phòng mới giá 3tr8 cô ạ!",
+    "voice": "Puck",
+    "style": "confident, savvy Vietnamese friend sharing a real-world negotiation tactic",
+    "text": "Trước khi gặp chủ nhà, Tèo đi xem sẵn hai phòng tương tự ở hẻm bên cạnh giá ba triệu tám và lưu số điện thoại lại. Trong sách gọi đây là BATNA — phương án dự phòng. Có đường lui trong tay, giọng bạn tự khắc bình tĩnh và không bị ép.",
+    "visual_prompt": "Minimalist flat 2D black-and-white editorial cartoon on dark charcoal #0F1112: calm smiling bald cartoon guy holding smartphone snapping photos of neat apartment building, cream yellow accent, NO text"
+  },
+  {
+    "beat_type": "twist",
+    "board_template": "chalkboard",
+    "chapter_label": "Bước 2: Đề xuất Win-Win",
+    "wrapper_top": "Đừng xem video AI nữa",
+    "wrapper_bottom": "Hãy xem hết 75 giây này",
+    "book_title": "Getting To Yes — Đàm Phán Kiểu Harvard",
+    "board_headline": "ĐỔI SỰ ỔN ĐỊNH LẤY GIÁ CŨ",
+    "headline_tone": "mint",
+    "olive_pill": "KÝ 1 NĂM + ĐÓNG 3 THÁNG 1 LẦN = GIỮ GIÁ 4TR",
+    "speech_bubble": "Chốt luôn cháu nhé, cô thích người ở lâu!",
+    "voice": "Puck",
+    "style": "triumphant, warm, natural Vietnamese storytelling delivering the clever payoff",
+    "text": "Thay vì kỳ kèo, Tèo cười và đề nghị: cô giữ nguyên giá cũ cho cháu, đổi lại cháu ký hợp đồng một năm, đóng tiền đúng mùng một và tự sơn sửa vặt không phiền cô. Chủ nhà tính nhẩm thấy lời hơn hẳn việc tìm khách mới nên gật đầu cái rụp.",
+    "visual_prompt": "Minimalist flat 2D black-and-white editorial cartoon on dark charcoal #0F1112: smiling bald cartoon guy Tèo shaking hands warmly with happy elderly landlord holding house keys, sage green accent, NO text"
+  },
+  {
+    "beat_type": "golden_quote",
+    "board_template": "bento_recap",
+    "chapter_label": "Tổng kết",
+    "wrapper_top": "Đừng xem video AI nữa",
+    "wrapper_bottom": "Lưu lại dùng khi đi thuê trọ & xin tăng lương",
+    "book_title": "GETTING TO YES • ĐÀM PHÁN KIỂU HARVARD",
+    "bento_items": [
+      "1. TÌM LỢI ÍCH NGẦM",
+      "2. CHUẨN BỊ BATNA DỰ PHÒNG",
+      "3. DÙNG GIÁ THỊ TRƯỜNG",
+      "4. CHỐT KÈO WIN-WIN"
+    ],
+    "voice": "Puck",
+    "style": "warm, punchy, friendly Vietnamese closing recap with a light smile",
+    "text": "Bốn bước đàm phán kiểu Harvard dùng được từ thuê trọ tới xin tăng lương: tìm lợi ích ngầm, chuẩn bị phương án dự phòng, lấy giá thị trường làm chuẩn và chốt kèo đôi bên cùng có lợi. Thấy hữu ích nhớ lưu lại và cho mình xin một follow nhé.",
+    "visual_prompt": ""
+  }
+]

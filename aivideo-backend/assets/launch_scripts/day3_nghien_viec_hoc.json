@@ -1,0 +1,62 @@
+[
+  {
+    "beat_type": "hook",
+    "bg_hex": "#F9B962",
+    "step_badge": "TRẠM SẠC NÃO • BÍ MẬT HỌC BÁ",
+    "headline": "LÀM THẾ NÀO ĐỂ NGHIỆN VIỆC HỌC?",
+    "voice": "Puck",
+    "style": "lively, curious, sharp young Vietnamese friend asking an intriguing question with crisp conversational rhythm",
+    "text": "Tại sao có những người ngồi học ba tiếng quên cả ăn... <short pause> còn mình mới mở sách năm phút mắt đã díp lại và tay tự tìm điện thoại?",
+    "visual_prompt": "Minimalist black-ink stick-figure doodle on pure white: stick figure at desk with open book and smiling brain above"
+  },
+  {
+    "beat_type": "setup",
+    "bg_hex": "#F9B962",
+    "step_badge": "SAI LẦM KINH ĐIỂN",
+    "headline": "ĐỪNG DÙNG Ý CHÍ ĐỂ ÉP NÃO!",
+    "voice": "Puck",
+    "style": "direct, witty, relatable Vietnamese explainer calling out a common myth with natural breath",
+    "text": "Bí mật không nằm ở IQ hay kỷ luật thép đâu. Khi bạn ép mình ngồi học như chịu phạt, não sẽ coi cuốn sách là mối nguy hiểm và bật ngay chế độ né tránh.",
+    "visual_prompt": "Minimalist black-ink stick-figure doodle on pure white: stressed figure carrying heavy stack of books pushing boulder uphill"
+  },
+  {
+    "beat_type": "clue",
+    "bg_hex": "#F9B962",
+    "step_badge": "MẸO 1 / 3 • ZEIGARNIK",
+    "headline": "DỪNG LẠI LÚC ĐANG HỨNG NHẤT",
+    "voice": "Puck",
+    "style": "clever, engaging Vietnamese mentor sharing a mind-blowing psychology trick naturally",
+    "text": "Mẹo một: hiệu ứng Zeigarnik. Đừng học đến lúc kiệt sức mới dừng. Hãy gấp sách lại ngay đoạn bạn đang hiểu rõ và hào hứng nhất. Não bộ cực kỳ khó chịu với việc dang dở... <short pause> ngày mai nó sẽ tự kéo bạn quay lại bàn học.",
+    "visual_prompt": "Minimalist black-ink stick-figure doodle on pure white: stick figure leaving open book with bookmark sticking out while brain pulls back"
+  },
+  {
+    "beat_type": "twist",
+    "bg_hex": "#F9B962",
+    "step_badge": "MẸO 2 / 3 • FEYNMAN",
+    "headline": "GIẢNG LẠI CHO ĐỨA LỚP 5 NGHE",
+    "voice": "Puck",
+    "style": "enthusiastic, friendly, clear Vietnamese friend teaching an easy memory hack",
+    "text": "Mẹo hai: kỹ thuật Feynman. Đọc xong một trang, đóng sách lại và thử tự nói to hoặc viết ba dòng giải thích như thể giảng cho một đứa bé lớp năm. Chỗ nào bạn ấp úng chính là chỗ chưa hiểu... <short pause> học kiểu này nhớ sâu gấp năm lần đọc vẹt.",
+    "visual_prompt": "Minimalist black-ink stick-figure doodle on pure white: stick figure teacher pointing at whiteboard while little kid nods happily"
+  },
+  {
+    "beat_type": "twist",
+    "bg_hex": "#F9B962",
+    "step_badge": "MẸO 3 / 3 • MÔI TRƯỜNG",
+    "headline": "TÁCH GIƯỜNG NGỦ KHỎI BÀN HỌC",
+    "voice": "Puck",
+    "style": "practical, confident Vietnamese mentor giving a crisp daily habit rule",
+    "text": "Mẹo ba: quy tắc một không gian một chức năng. Tuyệt đối không mang sách lên giường học và không ôm điện thoại ngồi vào bàn học. Chỉ sau một tuần, cứ ngồi đúng ghế đó là não tự bật công tắc tập trung.",
+    "visual_prompt": "Minimalist black-ink stick-figure doodle on pure white: vertical dashed divider between cozy bed on left and focused desk on right"
+  },
+  {
+    "beat_type": "golden_quote",
+    "bg_hex": "#F9B962",
+    "step_badge": "CHỐT LẠI • LƯU NGAY",
+    "headline": "ÁP DỤNG NGAY TỐI NAY NHÉ!",
+    "voice": "Puck",
+    "style": "warm, encouraging, friendly Vietnamese closing CTA with a smile",
+    "text": "Học giỏi không phải là cố gồng cho mệt, mà là hiểu cách chơi với bộ não của chính mình... <short pause> Lưu lại video để ôn thi và tag ngay đứa bạn đang hứa tối nay sẽ học bài nhé.",
+    "visual_prompt": "Minimalist black-ink stick-figure doodle on pure white: joyful leaping stick figure raising open book and shining star"
+  }
+]

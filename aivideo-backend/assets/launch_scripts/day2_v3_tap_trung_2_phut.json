@@ -1,0 +1,118 @@
+{
+  "episode_id": "02_V3_Cach_Tap_Trung_Sau_2_Phut",
+  "channel_name": "TRẠM SẠC NÃO",
+  "episode_tag": "TẬP 02",
+  "voice": "Enceladus",
+  "voice_style": "warm, deep, genuinely human Vietnamese male podcast host speaking directly to a close friend on a studio mic, crisp engaging conversational TikTok pace, natural human breath and subtle emotional emphasis, NOT news reader, NOT robotic",
+  "cover_title": "CÁCH TẬP TRUNG SAU 2 PHÚT",
+  "cover_subtitle": "HẾT LƯỜI • BỎ TRÌ HOÃN KHÔNG CẦN Ý CHÍ",
+  "caption": "Cách tập trung ngay sau 2 phút mà không cần ép bản thân 🧠⚡ Thử đúng Bước 1 ngay tối nay xem có khác hẳn không nhé! #cachtaptrung #hetluoi #trihoan #tamlyhoc #tramsacnao",
+  "pinned_comment": "Thú thật đi, bình thường bạn ngồi vào bàn được mấy phút thì tay tự cầm điện thoại? 😅👇",
+  "emphasis_words": [
+    "2 PHÚT", "HAI PHÚT", "5 PHÚT", "NĂM PHÚT", "KHÔNG PHẢI", "TRÌ HOÃN",
+    "HIỆU QUẢ CỰC THẤP", "LƯU VIDEO", "THEO DÕI", "3 CÔNG TẮC", "BA CÔNG TẮC",
+    "BƯỚC MỘT", "BƯỚC HAI", "BƯỚC BA", "ZEIGARNIK", "80%", "TÁM MƯƠI PHẦN TRĂM",
+    "25 PHÚT", "HAI MƯƠI LĂM PHÚT", "ĐIỆN THOẠI", "CẦM ĐIỆN THOẠI"
+  ],
+  "scenes": [
+    {
+      "id": "hook",
+      "widget": "hook_focus",
+      "badge": "TÂM LÝ HIỆU SUẤT",
+      "accent": "crimson",
+      "title_top": "CÁCH TẬP TRUNG",
+      "title_highlight": "SAU 2 PHÚT",
+      "pill": "HẾT LƯỜI  •  BỎ TRÌ HOÃN",
+      "cards": [
+        {"label": "Chủ đề", "value": "Cách tập trung nhanh", "color": "gold"},
+        {"label": "Nỗi đau", "value": "5 phút đã cầm điện thoại", "color": "crimson"},
+        {"label": "Lợi ích", "value": "Tự vào guồng không cần ép", "color": "emerald"}
+      ],
+      "text": "Đây là cách giúp bạn tập trung ngay sau hai phút, hết cảnh ngồi vào bàn năm phút đã cầm điện thoại. Không cần ý chí thép đâu, vì trì hoãn thực ra không phải do bạn lười."
+    },
+    {
+      "id": "myth",
+      "widget": "myth_stack",
+      "badge": "SAI LẦM PHỔ BIẾN",
+      "accent": "crimson",
+      "header": "Cách nhiều người hay làm",
+      "items": [
+        "Tự trách bản thân lười biếng",
+        "Ép ngồi vào bàn liền 3 tiếng",
+        "Tải 5 app khóa điện thoại",
+        "Hứa 'ngày mai sẽ chăm hơn'"
+      ],
+      "meter_label": "Hiệu quả dài hạn",
+      "meter_pct": 0.14,
+      "verdict": "KHÔNG HIỆU QUẢ LÂU DÀI",
+      "text": "Nhiều người cứ thử tự trách mình lười, ép ngồi học liền ba tiếng, tải đủ app khóa máy, rồi hứa ngày mai sẽ chăm hơn. Cách đó không sai, nhưng hiệu quả cực thấp, vì bạn đang đánh nhau trực tiếp với cơ chế bảo vệ của bộ não."
+    },
+    {
+      "id": "mid_cta",
+      "widget": "mid_save_cta",
+      "badge": "LƯU LẠI DÙNG MỖI NGÀY",
+      "accent": "gold",
+      "subtext": "Mở xem lại mỗi khi ngại bắt đầu",
+      "text": "Hãy lưu video này lại để mở xem mỗi lúc ngại bắt đầu, gửi cho đứa bạn hay trì hoãn, và theo dõi Trạm Sạc Não để mỗi ngày nâng cấp tư duy một chút nhé."
+    },
+    {
+      "id": "teaser",
+      "widget": "blurred_teaser",
+      "badge": "3 CÔNG TẮC KHOA HỌC",
+      "accent": "gold",
+      "header": "Trước khi ngồi vào bàn, bật đúng 3 thứ",
+      "bad_pill": "Ép ý chí",
+      "good_pill": "Đánh lừa não",
+      "text": "Thay vì ép bản thân, hãy bật đúng ba công tắc khoa học này. Cả ba đều làm được ngay trong hai phút tới."
+    },
+    {
+      "id": "step1",
+      "widget": "step_two_min",
+      "badge": "BƯỚC 1 / 3",
+      "accent": "emerald",
+      "title": "QUY TẮC 2 PHÚT",
+      "bad_task": "Làm xong báo cáo 10 trang",
+      "good_task": "Mở file & gõ đúng 2 dòng",
+      "drop_label": "Sức ì của não bộ",
+      "text": "Bước một: quy tắc hai phút. Đừng ghi mục tiêu là làm xong báo cáo mười trang, não thấy quá lớn sẽ tự né tránh ngay. Hãy chỉ tự hứa mở file ra và gõ đúng hai dòng. Vượt qua hai phút đầu, sức ì của não rớt ngay tám mươi phần trăm."
+    },
+    {
+      "id": "step2",
+      "widget": "step_zeigarnik",
+      "badge": "BƯỚC 2 / 3",
+      "accent": "gold",
+      "title": "HIỆU ỨNG ZEIGARNIK",
+      "doc_title": "Kế hoạch dự án — đang viết...",
+      "typing_line": "Ý chính tiếp theo cần làm là...",
+      "checks": [
+        "Dừng ngay lúc đang mượt",
+        "Để dở đúng 1 câu ngắn",
+        "Não tự kéo quay lại bàn"
+      ],
+      "text": "Bước hai: dùng hiệu ứng Zeigarnik. Lúc đang làm mượt, đừng cố cày đến kiệt sức rồi mới nghỉ. Hãy dừng lại và để dở đúng một câu ngắn. Não bộ cực kỳ khó chịu với thứ dang dở, nên buổi sau nó tự kéo bạn ngồi lại bàn làm việc."
+    },
+    {
+      "id": "step3",
+      "widget": "step_toggles",
+      "badge": "BƯỚC 3 / 3",
+      "accent": "emerald",
+      "title": "KHÓA DOPAMINE 25 PHÚT",
+      "toggles": [
+        {"label": "Bật chế độ Không làm phiền", "sub": "Tắt 100% thông báo giật cục"},
+        {"label": "Úp sấp điện thoại cách 2m", "sub": "Tạo ma sát vật lý chống cầm máy"},
+        {"label": "Thưởng 5 phút sau khi xong", "sub": "Biến điện thoại thành phần thưởng"}
+      ],
+      "text": "Bước ba: khóa dopamine rẻ tiền trong hai mươi lăm phút. Bật chế độ không làm phiền, úp sấp điện thoại cách bàn hai mét, và chỉ thưởng cho mình năm phút lướt máy sau khi xong việc."
+    },
+    {
+      "id": "closing",
+      "widget": "score_gauge_cta",
+      "badge": "THỬ NGAY TỐI NAY",
+      "accent": "emerald",
+      "gauge_title": "ĐIỂM TẬP TRUNG",
+      "cta_question": "Bạn ngồi bàn được mấy phút thì lại cầm điện thoại?",
+      "cta_hint": "Comment con số bên dưới nhé 👇",
+      "text": "Bạn không cần đổi cả cuộc đời trong một đêm, chỉ cần thử đúng bước một ngay bây giờ. Thú thật đi, bình thường bạn mở bàn ra được mấy phút thì lại cầm điện thoại?"
+    }
+  ]
+}

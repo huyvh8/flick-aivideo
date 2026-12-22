@@ -1,0 +1,62 @@
+[
+  {
+    "beat_type": "hook",
+    "bg_hex": "#F9B962",
+    "step_badge": "TRẠM SẠC NÃO • TÂM LÝ ĐÊM KHUYA",
+    "headline": "1H SÁNG BUỒN NGỦ NHƯNG VẪN KHÔNG CHỊU NGỦ?",
+    "voice": "Puck",
+    "style": "intimate, witty, relatable late-night Vietnamese friend asking a spot-on question",
+    "text": "Một giờ sáng mắt đã cay xè, biết rõ mai phải dậy sớm đi làm... <short pause> nhưng tay vẫn không chịu buông điện thoại? Bạn không phải bị mất ngủ đâu.",
+    "visual_prompt": "Minimalist hand-drawn black felt-tip marker stick-figure doodle on PURE SOLID WHITE #FFFFFF background: wide-eyed tired stick figure under blanket staring at glowing phone at night with crescent moon and question mark, NO text"
+  },
+  {
+    "beat_type": "setup",
+    "bg_hex": "#F9B962",
+    "step_badge": "HIỆN TƯỢNG TÂM LÝ",
+    "headline": "TÂM LÝ TRẢ THÙ GIẤC NGỦ",
+    "voice": "Puck",
+    "style": "clear, empathetic Vietnamese psychologist explaining a relatable phenomenon smoothly",
+    "text": "Tâm lý học gọi đây là hội chứng trả thù giấc ngủ. Cả ngày bạn đã phải chạy theo deadline, sếp, kẹt xe và kỳ vọng của người khác. Bạn cảm thấy mình chưa hề sống cho bản thân phút nào.",
+    "visual_prompt": "Minimalist hand-drawn black felt-tip marker stick-figure doodle on PURE SOLID WHITE #FFFFFF background: stick figure trapped inside clock wheel surrounded by briefcase, megaphone, and scooter looking drained, NO text"
+  },
+  {
+    "beat_type": "clue",
+    "bg_hex": "#F9B962",
+    "step_badge": "GỐC RỄ VẤN ĐỀ",
+    "headline": "ĐÊM KHUYA = KHOẢNG TRỜI DUY NHẤT CỦA BẠN",
+    "voice": "Puck",
+    "style": "warm, insightful, deeply relatable Vietnamese storytelling with natural pause",
+    "text": "Nên khi cả thành phố tắt đèn, não bạn cố thức thêm hai tiếng để đòi lại quyền tự do. Trớ trêu là... <short pause> bạn đang lấy sức khỏe ngày mai để trả nợ cảm xúc cho ngày hôm nay.",
+    "visual_prompt": "Minimalist hand-drawn black felt-tip marker stick-figure doodle on PURE SOLID WHITE #FFFFFF background: stick figure wearing tiny crown sitting on cozy cloud at night with moon holding phone while brain smiles above, NO text"
+  },
+  {
+    "beat_type": "twist",
+    "bg_hex": "#F9B962",
+    "step_badge": "MẸO 1 / 2",
+    "headline": "TRẢ LẠI 30 PHÚT CHO MÌNH VÀO BUỔI CHIỀU",
+    "voice": "Puck",
+    "style": "practical, encouraging Vietnamese friend sharing a clever mental reset",
+    "text": "Cách thoát cực đơn giản: đừng đợi tới nửa đêm mới nghỉ. Hãy cắt cứng ba mươi phút lúc năm giờ chiều chỉ để làm điều bạn thích, không công việc, không tin nhắn. Khi ban ngày đã đủ no tự do, ban đêm não sẽ không đòi trả thù nữa.",
+    "visual_prompt": "Minimalist hand-drawn black felt-tip marker stick-figure doodle on PURE SOLID WHITE #FFFFFF background: cheerful stick figure relaxing in chair sipping tea with headphones and setting sun, NO text"
+  },
+  {
+    "beat_type": "twist",
+    "bg_hex": "#F9B962",
+    "step_badge": "MẸO 2 / 2",
+    "headline": "SẠC ĐIỆN THOẠI XA GIƯỜNG 2 MÉT",
+    "voice": "Puck",
+    "style": "crisp, upbeat Vietnamese mentor giving an effortless physical boundary tip",
+    "text": "Và mẹo hai: cắm sạc điện thoại cách giường đúng hai mét trước mười một giờ. Khi không thể với tay lấy máy trong vô thức, cơ thể bạn sẽ rơi vào giấc ngủ sâu chỉ sau mười phút.",
+    "visual_prompt": "Minimalist hand-drawn black felt-tip marker stick-figure doodle on PURE SOLID WHITE #FFFFFF background: calm smiling stick figure placing phone on distant table walking toward cozy bed under crescent moon, NO text"
+  },
+  {
+    "beat_type": "golden_quote",
+    "bg_hex": "#F9B962",
+    "step_badge": "CHỐT LẠI • NGỦ SỚM NHÉ",
+    "headline": "GỬI NGAY CHO CÚ ĐÊM BẠN QUEN!",
+    "voice": "Puck",
+    "style": "warm, caring, friendly Vietnamese closing CTA",
+    "text": "Yêu bản thân không phải là thức khuya lướt mạng cho đã, mà là cho ngày mai một cơ thể tỉnh táo... <short pause> Nếu bạn xem video này sau mười hai giờ đêm, tắt máy đi ngủ ngay nhé.",
+    "visual_prompt": "Minimalist hand-drawn black felt-tip marker stick-figure doodle on PURE SOLID WHITE #FFFFFF background: refreshed beaming stick figure waking up beside smiling sun with full battery icon above head, NO text"
+  }
+]

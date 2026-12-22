@@ -1,0 +1,74 @@
+[
+  {
+    "beat_type": "hook",
+    "bg_hex": "#F9B962",
+    "step_badge": "TRẠM SẠC NÃO • SỰ THẬT PHŨ PHÀNG",
+    "headline": "1 GIỜ SÁNG MẮT CAY XÈ MÀ TAY KHÔNG BỎ ĐƯỢC MÁY?",
+    "voice": "Puck",
+    "style": "urgent, sharp, witty young Vietnamese creator calling out a late-night habit with punchy energy and zero fluff",
+    "text": "Một giờ sáng mắt cay xè, mai tám giờ phải dậy đi làm đi học, mà ngón tay vẫn lướt trong vô thức? Tỉnh lại đi, bạn không hề lười, não bạn đang bị thao túng sinh học đấy!"
+  },
+  {
+    "beat_type": "setup",
+    "bg_hex": "#F9B962",
+    "step_badge": "CƠ CHẾ THAO TÚNG • SKINNER BOX",
+    "headline": "ĐIỆN THOẠI LÀ MÁY ĐÁNH BẠC BỎ TÚI!",
+    "voice": "Puck",
+    "style": "fast, eye-opening, confident Vietnamese psychology explainer revealing a Silicon Valley secret",
+    "text": "Các kỹ sư Thung lũng Silicon thiết kế cú vuốt màn hình giống hệt cần gạt máy đánh bạc ở sòng bài. Bạn không biết clip tiếp theo hay hay dở, chính phần thưởng ngẫu nhiên đó khóa chặt não bạn."
+  },
+  {
+    "beat_type": "clue",
+    "bg_hex": "#F9B962",
+    "step_badge": "HỘI CHỨNG CHÁY TỤT DOPAMINE",
+    "headline": "NẰM YÊN 3 TIẾNG MÀ MỆT HƠN CHẠY BỘ?",
+    "voice": "Puck",
+    "style": "vivid, punchy, relatable Vietnamese storyteller explaining why scrolling drains mental battery",
+    "text": "Ba tiếng lướt mạng bắt não xử lý hàng trăm cảm xúc giật cục: đang cười sặc sụa lại chuyển sang phẫn nộ rồi so sánh bản thân. Vỏ não trước trán bị vắt cạn sạch pin dù người bạn nằm bất động."
+  },
+  {
+    "beat_type": "twist",
+    "bg_hex": "#F9B962",
+    "step_badge": "CÔNG TẮC CỨU NÃO 1 / 3",
+    "headline": "BẬT MÀN HÌNH ĐEN-TRẮNG LÚC 22H ĐÊM",
+    "voice": "Puck",
+    "style": "energetic, practical, crisp Vietnamese mentor sharing an unexpected brain hack",
+    "text": "Đừng dùng ý chí để cãi lại thuật toán, hãy dùng ba công tắc vật lý cực độc này. Một: đúng mười giờ tối, chuyển màn hình sang chế độ đen trắng. Mất màu sắc rực rỡ, cơn thèm lướt của não tụt ngay bốn mươi phần trăm!"
+  },
+  {
+    "beat_type": "twist",
+    "bg_hex": "#F9B962",
+    "step_badge": "CÔNG TẮC CỨU NÃO 2 / 3",
+    "headline": "LUẬT CẮM SẠC CÁCH GIƯỜNG 3 MÉT",
+    "voice": "Puck",
+    "style": "decisive, witty, practical Vietnamese friend giving a dead-simple physical rule",
+    "text": "Hai: cấm tuyệt đối dây sạc trên đầu giường. Hãy cắm sạc cách giường đúng ba mét. Chỉ ba bước chân lúc nửa đêm cũng tạo đủ ma sát chặn đứng chín mươi phần trăm pha cầm máy vô thức."
+  },
+  {
+    "beat_type": "twist",
+    "bg_hex": "#F9B962",
+    "step_badge": "CÔNG TẮC CỨU NÃO 3 / 3",
+    "headline": "HIỆU ỨNG ZEIGARNIK: BỎ DỞ ĐÚNG 1 DÒNG",
+    "voice": "Puck",
+    "style": "clever, intriguing Vietnamese psychology storyteller sharing the Zeigarnik hack",
+    "text": "Ba: dùng hiệu ứng tâm lý Zeigarnik cho sáng hôm sau. Trước khi ngủ, mở sẵn sổ hoặc file việc ngày mai, viết dở đúng một dòng rồi gấp lại. Não bộ cực ghét sự dang dở và sẽ tự kéo bạn ngồi vào bàn!"
+  },
+  {
+    "beat_type": "setup",
+    "bg_hex": "#F9B962",
+    "step_badge": "THỬ THÁCH ĐÚNG ĐÊM NAY",
+    "headline": "CHỈ CẦN DỜI CỤC SẠC RA XA TỐI NAY!",
+    "voice": "Puck",
+    "style": "encouraging, crisp, energizing Vietnamese voice inspiring immediate tonight action",
+    "text": "Bạn không cần thay đổi cả cuộc đời trong một đêm. Ngay tối nay, chỉ cần dời cục sạc ra xa giường ba mét thôi, sáng mai thức dậy đầu óc bạn đã nhẹ tênh khác hẳn rồi."
+  },
+  {
+    "beat_type": "golden_quote",
+    "bg_hex": "#F9B962",
+    "step_badge": "TRẠM SẠC NÃO • HẸN GẶP 22H TỐI NAY",
+    "headline": "BẤM LƯU NGAY — ĐÊM QUA BẠN NGỦ MẤY GIỜ?",
+    "voice": "Puck",
+    "style": "warm, cheeky, high-engagement Vietnamese closing question that makes viewers comment immediately",
+    "text": "Bấm lưu lại để mười giờ tối nay áp dụng ngay... và thú thật dưới bình luận đi: đêm qua mấy giờ bạn mới chịu buông điện thoại xuống?"
+  }
+]

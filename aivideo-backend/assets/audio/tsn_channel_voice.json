@@ -1,0 +1,8 @@
+{
+  "channel": "Trạm Sạc Não (@trm.sc.no)",
+  "voice_id": "voice_sfvz876qgbj2",
+  "model": "gemini-3.8-flash-tts",
+  "accent": "Northern Hanoi Vietnamese (strictly locked)",
+  "style_default": "Giọng nam Hà Nội trẻ trung, sắc bén, nhịp kể chuyện TikTok lanh gọn, rõ chữ, tự nhiên, tuyệt đối giữ nguyên chất giọng Bắc chuẩn từ đầu tới cuối.",
+  "speed_default": 1.06
+}

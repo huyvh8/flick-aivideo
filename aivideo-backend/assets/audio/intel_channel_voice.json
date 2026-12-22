@@ -1,0 +1,8 @@
+{
+  "channel": "Hồ Sơ Vĩ Mô (Intelligence Documentary)",
+  "voice_id": "voice_y6gtzv37pbqf",
+  "model": "gemini-3.8-flash-tts",
+  "accent": "Northern Hanoi Vietnamese — deep velvet baritone, mysterious & inspiring",
+  "style_default": "Giọng nam Hà Nội trầm ấm, bí ẩn, lôi cuốn và giàu cảm hứng như phim tài liệu kinh tế đỉnh cao. Nhấn nhá có chiều sâu cảm xúc, hơi hạ giọng tạo kịch tính trước các cú twist và mở rộng hào hùng khi đúc kết tầm nhìn. Tuyệt đối giữ nguyên 100% chất giọng Bắc Hà Nội chuẩn từ đầu tới cuối.",
+  "speed_default": 1.03
+}
