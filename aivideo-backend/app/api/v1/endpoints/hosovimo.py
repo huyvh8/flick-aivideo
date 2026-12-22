@@ -1,27 +1,36 @@
 """
-HỒ SƠ VĨ MÔ Studio REST Endpoints
+AI Video Studio REST Endpoints
 Clean persistent JSON store on shared PVC (/tmp/aivideo_storage/hosovimo_episodes) + Celery async render.
+Supports:
+- Reference video URL analyzer (TikTok / YouTube / Reels / web)
+- Locked Northern Vietnamese Male & Female voices + instant MP3 preview
+- 3 broadcast themes + TikTok frame / minimal clean mode
 """
 
 import json
-import os
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.services.hosovimo_engine import (
+    ASSETS_DIR,
+    FRAME_STYLE_CATALOG,
     LOCATION_PRESETS,
     PROP_CATALOG,
     STARTER_PROMPTS,
     STORAGE_ROOT,
     TEMPLATE_CATALOG,
+    THEME_CATALOG,
+    analyze_reference_url,
     generate_hosovimo_script,
+    get_voice_catalog,
     render_cover_thumbnail,
 )
 
@@ -49,14 +58,23 @@ def _save_episode(ep: Dict[str, Any]) -> Dict[str, Any]:
 def _load_episode(ep_id: str) -> Dict[str, Any]:
     p = _ep_path(ep_id)
     if not p.exists():
-        raise HTTPException(status_code=404, detail="Không tìm thấy tập này.")
+        raise HTTPException(status_code=404, detail="Không tìm thấy dự án này.")
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+class AnalyzeReferenceRequest(BaseModel):
+    url: str = Field(..., min_length=5, max_length=1200)
+
+
 class GenerateScriptRequest(BaseModel):
-    topic: str = Field(..., min_length=10, max_length=3000)
-    brand_name: str = Field(default="HỒ SƠ VĨ MÔ", max_length=40)
-    episode_code: str = Field(default="TẬP 04", max_length=20)
+    topic: str = Field(..., min_length=10, max_length=3500)
+    reference_url: str = Field(default="", max_length=1200)
+    reference_style: Optional[Dict[str, Any]] = Field(default=None)
+    voice_key: str = Field(default="north_male")
+    theme_id: str = Field(default="amber_night")
+    frame_style: str = Field(default="tiktok_frame")
+    brand_name: str = Field(default="", max_length=40)
+    episode_code: str = Field(default="", max_length=20)
     location_preset: str = Field(default="hanoi_center")
     broll_query: Optional[str] = Field(default=None, max_length=120)
 
@@ -67,12 +85,48 @@ class RenderRequest(BaseModel):
 
 @router.get("/meta")
 async def get_studio_meta():
+    voices = []
+    for k, v in get_voice_catalog().items():
+        voices.append({
+            "id": k,
+            "label": v["label"],
+            "desc": v.get("desc", ""),
+            "preview_url": settings.asset_url(f"/api/v1/hosovimo/voice-preview/{k}"),
+        })
+    themes = [
+        {"id": k, "label": v["label"], "hex": v["hex"]}
+        for k, v in THEME_CATALOG.items()
+    ]
     return {
+        "voices": voices,
+        "themes": themes,
+        "frame_styles": FRAME_STYLE_CATALOG,
         "locations": [{"id": k, **v} for k, v in LOCATION_PRESETS.items()],
         "props": PROP_CATALOG,
         "templates": TEMPLATE_CATALOG,
         "starters": STARTER_PROMPTS,
     }
+
+
+@router.get("/voice-preview/{voice_key}")
+async def get_voice_preview(voice_key: str):
+    v = get_voice_catalog().get(voice_key)
+    if not v:
+        raise HTTPException(status_code=404, detail="Không tìm thấy giọng đọc.")
+    fp = ASSETS_DIR / "audio" / v.get("preview_file", "")
+    if not fp.exists():
+        raise HTTPException(status_code=404, detail="Chưa có file nghe thử.")
+    return FileResponse(str(fp), media_type="audio/mpeg", filename=fp.name)
+
+
+@router.post("/analyze-reference")
+async def analyze_reference(req: AnalyzeReferenceRequest):
+    try:
+        return analyze_reference_url(req.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("/episodes")
@@ -85,8 +139,11 @@ async def list_episodes():
             items.append({
                 "id": d.get("id"),
                 "title": d.get("title"),
-                "episode_code": d.get("episode_code"),
-                "brand_name": d.get("brand_name"),
+                "episode_code": d.get("episode_code", ""),
+                "brand_name": d.get("brand_name", ""),
+                "voice_key": d.get("voice_key", "north_male"),
+                "theme_id": d.get("theme_id", "amber_night"),
+                "frame_style": d.get("frame_style", "tiktok_frame"),
                 "status": d.get("status", "DRAFT"),
                 "progress": d.get("progress", 0),
                 "step_message": d.get("step_message", ""),
@@ -105,9 +162,14 @@ async def create_script(req: GenerateScriptRequest):
     try:
         data = generate_hosovimo_script(
             topic=req.topic.strip(),
-            brand_name=req.brand_name.strip() or "HỒ SƠ VĨ MÔ",
-            episode_code=req.episode_code.strip() or "TẬP 04",
+            brand_name=req.brand_name.strip(),
+            episode_code=req.episode_code.strip(),
             location_preset=req.location_preset,
+            reference_url=req.reference_url.strip(),
+            reference_style=req.reference_style,
+            voice_key=req.voice_key,
+            theme_id=req.theme_id,
+            frame_style=req.frame_style,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -120,14 +182,13 @@ async def create_script(req: GenerateScriptRequest):
         "id": ep_id,
         "status": "DRAFT",
         "progress": 0,
-        "step_message": "Kịch bản 9 cảnh đã sẵn sàng — duyệt nhanh rồi bấm Xuất video.",
+        "step_message": "Kịch bản 9 cảnh đã sẵn sàng — duyệt nhanh rồi bấm Xuất Video MP4.",
         "video_url": None,
         "thumb_url": None,
         "error": None,
         "created_at": int(time.time()),
         **data,
     }
-    # Immediately generate live Cover Thumbnail preview (<0.4s!)
     try:
         thumb_path = STORAGE_ROOT / f"hsvm_{ep_id}_thumb.jpg"
         render_cover_thumbnail(ep, thumb_path)
@@ -145,7 +206,12 @@ async def get_episode(ep_id: str):
 @router.put("/episodes/{ep_id}")
 async def update_episode(ep_id: str, payload: Dict[str, Any]):
     ep = _load_episode(ep_id)
-    allowed = ("title", "brand_name", "episode_code", "location_preset", "custom_lat", "custom_lon", "broll_query", "tiktok_caption", "pinned_comment", "cover", "scenes")
+    allowed = (
+        "title", "brand_name", "episode_code", "location_preset",
+        "custom_lat", "custom_lon", "broll_query", "tiktok_caption",
+        "pinned_comment", "cover", "scenes", "voice_key", "theme_id",
+        "frame_style", "reference_url", "reference_style",
+    )
     for k in allowed:
         if k in payload:
             ep[k] = payload[k]
@@ -168,7 +234,7 @@ async def start_render(ep_id: str, req: RenderRequest = RenderRequest()):
         return ep
     ep["status"] = "RENDERING"
     ep["progress"] = 3
-    ep["step_message"] = "Đã đưa vào hàng đợi Celery worker..."
+    ep["step_message"] = "Đã đưa vào hàng đợi dựng video..."
     ep["error"] = None
     _save_episode(ep)
     celery_app.send_task("app.workers.tasks.render_hosovimo_episode_task", args=[ep_id, req.fps], queue="media_render")

@@ -32,7 +32,10 @@ COPY app ./app
 COPY assets/fonts ./assets/fonts
 COPY assets/hosovimo_props ./assets/hosovimo_props
 COPY assets/audio/tsn_channel_voice.json ./assets/audio/tsn_channel_voice.json
+COPY assets/audio/voices_north_vn.json ./assets/audio/voices_north_vn.json
 COPY assets/audio/bgm_intel_doc_pulse.mp3 ./assets/audio/bgm_intel_doc_pulse.mp3
+COPY assets/audio/voice_preview_north_male.mp3 ./assets/audio/voice_preview_north_male.mp3
+COPY assets/audio/voice_preview_north_female.mp3 ./assets/audio/voice_preview_north_female.mp3
 COPY tests ./tests
 
 RUN useradd -u 10001 -m -s /bin/sh appuser && \

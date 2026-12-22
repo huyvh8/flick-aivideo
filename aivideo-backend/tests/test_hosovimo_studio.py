@@ -1,15 +1,20 @@
-import os
-from pathlib import Path
+from unittest.mock import patch
 from PIL import Image
 
 from app.services.hosovimo_engine import (
+    ASSETS_DIR,
+    FRAME_STYLE_CATALOG,
     LOCATION_PRESETS,
     PROP_CATALOG,
     TEMPLATE_CATALOG,
+    THEME_CATALOG,
+    _draw_broadcast_chrome,
     _load_fonts,
     _make_sfx,
+    analyze_reference_url,
     build_midnight_radar_canvas,
     build_subtitle_chunks,
+    get_voice_catalog,
     load_sticker_prop,
     render_cover_thumbnail,
     render_single_scene_frame,
@@ -18,7 +23,7 @@ from app.services.hosovimo_engine import (
 
 def test_hosovimo_all_9_templates_and_cover_render(tmp_path):
     fonts = _load_fonts()
-    base = build_midnight_radar_canvas()
+    base = build_midnight_radar_canvas(THEME_CATALOG["amber_night"])
     sat = Image.new("RGB", (1140, 2028), (20, 32, 46))
     broll = [Image.new("RGB", (1080, 1920), (14, 24, 38))]
     props = {p["id"]: load_sticker_prop(p["id"], 420) for p in PROP_CATALOG}
@@ -28,11 +33,11 @@ def test_hosovimo_all_9_templates_and_cover_render(tmp_path):
         sc = {
             "id": idx + 1,
             "template": tpl["id"],
-            "kicker": "HỒ SƠ TEST",
+            "kicker": "PHÂN TÍCH TEST",
             "headline1": "TIÊU ĐỀ DÒNG MỘT",
             "headline2": "TIÊU ĐỀ DÒNG HAI",
             "hero_stat": "48 NĂM",
-            "callout": "Nhận định ngắn gọn về dòng tiền thực 2027",
+            "callout": "Nhận định ngắn gọn về dòng tiền thực",
             "source": "GSO • 2026",
             "prop": PROP_CATALOG[idx % len(PROP_CATALOG)]["id"],
             "prop2": "vault",
@@ -45,24 +50,50 @@ def test_hosovimo_all_9_templates_and_cover_render(tmp_path):
         }
         fr = render_single_scene_frame(sc, 3.2, base, sat, broll, props, fonts, loc)
         assert fr.size == (1080, 1920)
+        # Verify both frame styles work cleanly with blank brand_name (no hardcoded channel!)
+        _draw_broadcast_chrome(fr, "", sc["kicker"], sc["source"], idx + 1, 9, 5.0, 60.0, fonts, theme=THEME_CATALOG["cyan_radar"], frame_style="tiktok_frame")
+        _draw_broadcast_chrome(fr, "", sc["kicker"], "", idx + 1, 9, 5.0, 60.0, fonts, theme=THEME_CATALOG["crimson_pulse"], frame_style="minimal_clean")
 
-    ep = {
-        "id": "demo01",
-        "brand_name": "HỒ SƠ VĨ MÔ",
-        "episode_code": "TẬP 04",
-        "title": "Demo",
-        "cover": {
-            "line1": "VÀNG TỪ ĐỈNH 191 TR",
-            "line2": "NHÀ 6-7 TỶ • LƯƠNG 11,2 TR",
-            "red_bar": "48 NĂM NHỊN ĂN - 2027 CHỌN GÌ?",
-            "bottom_ticker": "VÀNG -29% • NHÀ -26% • LÃI 9,1%",
-            "props": ["condo", "gold", "compass"],
-        },
-    }
-    out_thumb = tmp_path / "thumb.jpg"
-    render_cover_thumbnail(ep, out_thumb)
-    assert out_thumb.exists() and out_thumb.stat().st_size > 10_000
-    assert Image.open(out_thumb).size == (1080, 1920)
+    # Verify cover thumbnail across all 3 themes & blank brand_name
+    for tid in THEME_CATALOG:
+        ep = {
+            "id": f"demo_{tid}",
+            "brand_name": "",
+            "episode_code": "",
+            "theme_id": tid,
+            "frame_style": "tiktok_frame" if tid != "crimson_pulse" else "minimal_clean",
+            "title": "Demo Universal",
+            "cover": {
+                "line1": "GIÁ NHÀ 6-7 TỶ",
+                "line2": "LƯƠNG 11,2 TRIỆU THÁNG",
+                "red_bar": "NÊN VAY MUA HAY THUÊ NHÀ?",
+                "bottom_ticker": "DỮ LIỆU RÕ RÀNG · GÓC NHÌN ĐA CHIỀU",
+                "props": ["condo", "gold", "compass"],
+            },
+        }
+        out_thumb = tmp_path / f"thumb_{tid}.jpg"
+        render_cover_thumbnail(ep, out_thumb)
+        assert out_thumb.exists() and out_thumb.stat().st_size > 10_000
+        assert Image.open(out_thumb).size == (1080, 1920)
+
+
+def test_voices_themes_and_reference_url_parser():
+    voices = get_voice_catalog()
+    assert "north_male" in voices and "north_female" in voices
+    for k in ("north_male", "north_female"):
+        assert voices[k]["voice_id"].startswith("voice_")
+        preview = ASSETS_DIR / "audio" / voices[k]["preview_file"]
+        assert preview.exists() and preview.stat().st_size > 10_000
+
+    assert len(FRAME_STYLE_CATALOG) == 2
+
+    # Reference link analyzer must gracefully parse TikTok handle even when offline
+    with patch("app.services.hosovimo_engine.urllib.request.urlopen", side_effect=OSError("offline")), \
+         patch("app.services.hosovimo_engine.settings.GEMINI_API_KEY", ""):
+        res = analyze_reference_url("https://www.tiktok.com/@tinhbao.thitruong/video/7696851934577315088")
+        assert res["platform"] == "tiktok"
+        assert res["author"] == "@tinhbao.thitruong"
+        assert res["style_dna"]["summary"]
 
 
 def test_hosovimo_subtitle_chunks_and_sfx():

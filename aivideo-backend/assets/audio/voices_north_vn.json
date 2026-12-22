@@ -1,0 +1,22 @@
+{
+  "north_male": {
+    "id": "north_male",
+    "label": "Nam Miền Bắc (Hà Nội)",
+    "desc": "Ấm áp, sắc bén, kể chuyện cuốn",
+    "voice_id": "voice_sfvz876qgbj2",
+    "edge_voice": "vi-VN-NamMinhNeural",
+    "speed": 1.07,
+    "style": "Giọng nam miền Bắc Hà Nội ấm áp, thân thiện, thông minh, sắc bén như host phân tích kể chuyện; nhịp tự nhiên, nhấn rõ các con số, tuyệt đối giữ chất giọng Bắc chuẩn.",
+    "preview_file": "voice_preview_north_male.mp3"
+  },
+  "north_female": {
+    "id": "north_female",
+    "label": "Nữ Miền Bắc (Hà Nội)",
+    "desc": "Trong trẻo, rõ chữ, truyền cảm",
+    "voice_id": "voice_dmvvt0jlrneo",
+    "edge_voice": "vi-VN-HoaiMyNeural",
+    "speed": 1.06,
+    "style": "Giọng nữ miền Bắc Hà Nội trong trẻo, tự tin, gần gũi và lôi cuốn như biên tập viên kể chuyện TikTok; nhịp gãy gọn, nhấn rõ số liệu, tuyệt đối giữ 100% chất giọng Bắc Hà Nội chuẩn.",
+    "preview_file": "voice_preview_north_female.mp3"
+  }
+}

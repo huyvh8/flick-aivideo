@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   Sparkles,
   Film,
@@ -9,13 +9,18 @@ import {
   Check,
   RefreshCw,
   Trash2,
-  MapPin,
-  Layers,
   Mic,
+  Volume2,
+  Square,
+  Link2,
   Save,
   LogOut,
   Clock,
   AlertCircle,
+  SlidersHorizontal,
+  Smartphone,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -26,7 +31,7 @@ interface SceneItem {
   weight?: number;
 }
 
-interface HsvmScene {
+interface StudioScene {
   id: number;
   template: string;
   kicker: string;
@@ -41,7 +46,7 @@ interface HsvmScene {
   narration: string;
 }
 
-interface HsvmCover {
+interface StudioCover {
   line1: string;
   line2: string;
   red_bar: string;
@@ -49,7 +54,24 @@ interface HsvmCover {
   props: string[];
 }
 
-interface HsvmEpisode {
+interface RefAnalysis {
+  url: string;
+  platform: string;
+  author: string;
+  title: string;
+  fetched: boolean;
+  style_dna: {
+    summary: string;
+    hook_style: string;
+    pacing: string;
+    tone: string;
+    recommended_theme: string;
+    recommended_voice: string;
+    suggested_broll_query: string;
+  };
+}
+
+interface StudioEpisode {
   id: string;
   title: string;
   brand_name: string;
@@ -57,6 +79,11 @@ interface HsvmEpisode {
   location_preset: string;
   broll_query: string;
   topic?: string;
+  reference_url?: string;
+  reference_style?: RefAnalysis | null;
+  voice_key: string;
+  theme_id: string;
+  frame_style: string;
   tiktok_caption: string;
   pinned_comment: string;
   status: "DRAFT" | "RENDERING" | "COMPLETED" | "FAILED";
@@ -65,16 +92,18 @@ interface HsvmEpisode {
   video_url?: string | null;
   thumb_url?: string | null;
   error?: string | null;
-  cover: HsvmCover;
-  scenes: HsvmScene[];
+  cover: StudioCover;
+  scenes: StudioScene[];
   updated_at?: number;
 }
 
 interface EpisodeSummary {
   id: string;
   title: string;
-  episode_code: string;
-  brand_name: string;
+  episode_code?: string;
+  brand_name?: string;
+  voice_key?: string;
+  theme_id?: string;
   status: string;
   progress: number;
   video_url?: string | null;
@@ -83,32 +112,74 @@ interface EpisodeSummary {
 }
 
 interface StudioMeta {
+  voices: Array<{ id: string; label: string; desc: string; preview_url: string }>;
+  themes: Array<{ id: string; label: string; hex: string }>;
+  frame_styles: Array<{ id: string; label: string; desc: string }>;
   locations: Array<{ id: string; label: string }>;
   props: Array<{ id: string; label: string }>;
   templates: Array<{ id: string; label: string }>;
-  starters: Array<{ title: string; location: string; broll_query: string; topic: string }>;
+  starters: Array<{
+    title: string;
+    location: string;
+    broll_query: string;
+    reference_url?: string;
+    theme_id?: string;
+    topic: string;
+  }>;
 }
 
-export default function HoSoViMoStudioPage() {
+export default function UniversalVideoStudioPage() {
   const [meta, setMeta] = useState<StudioMeta | null>(null);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeSummary[]>([]);
 
-  // Form inputs
-  const [brandName, setBrandName] = useState("HỒ SƠ VĨ MÔ");
-  const [episodeCode, setEpisodeCode] = useState("TẬP 04");
-  const [locationPreset, setLocationPreset] = useState("shanghai_lujiazui");
-  const [brollQuery, setBrollQuery] = useState("");
+  // Core simple inputs
+  const [referenceUrl, setReferenceUrl] = useState("");
+  const [refAnalysis, setRefAnalysis] = useState<RefAnalysis | null>(null);
+  const [isAnalyzingRef, setIsAnalyzingRef] = useState(false);
   const [topic, setTopic] = useState("");
+  const [voiceKey, setVoiceKey] = useState("north_male");
+  const [themeId, setThemeId] = useState("amber_night");
+  const [frameStyle, setFrameStyle] = useState("tiktok_frame");
+
+  // Optional advanced inputs (collapsed by default)
+  const [brandName, setBrandName] = useState("");
+  const [episodeCode, setEpisodeCode] = useState("");
+  const [locationPreset, setLocationPreset] = useState("hanoi_center");
+  const [brollQuery, setBrollQuery] = useState("");
   const [fps, setFps] = useState<number>(30);
 
-  // Active episode state
-  const [activeEp, setActiveEp] = useState<HsvmEpisode | null>(null);
+  // Active project state
+  const [activeEp, setActiveEp] = useState<StudioEpisode | null>(null);
+  const [openSceneIdx, setOpenSceneIdx] = useState<number | null>(0);
+  const [showTikTokOverlay, setShowTikTokOverlay] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdatingThumb, setIsUpdatingThumb] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Audio preview player for 2 Northern Vietnamese voices
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingVoice, setPlayingVoice] = useState<string | null>(null);
+
+  const toggleVoicePreview = (id: string, previewUrl: string) => {
+    if (playingVoice === id && audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      setPlayingVoice(null);
+      return;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    const audio = new Audio(`${API_BASE_URL}${previewUrl}`);
+    audioRef.current = audio;
+    setPlayingVoice(id);
+    audio.onended = () => setPlayingVoice(null);
+    audio.onerror = () => setPlayingVoice(null);
+    audio.play().catch(() => setPlayingVoice(null));
+  };
 
   const loadEpisodes = useCallback(async () => {
     try {
@@ -130,13 +201,8 @@ export default function HoSoViMoStudioPage() {
           fetch(`${API_BASE_URL}/health`, { cache: "no-store" }),
         ]);
         if (mRes.ok) {
-          const m = await mRes.json();
+          const m: StudioMeta = await mRes.json();
           setMeta(m);
-          if (m.starters?.[0]) {
-            setTopic(m.starters[0].topic);
-            setLocationPreset(m.starters[0].location);
-            setBrollQuery(m.starters[0].broll_query);
-          }
         }
         setHealthOk(hRes.ok);
       } catch {
@@ -144,16 +210,19 @@ export default function HoSoViMoStudioPage() {
       }
       loadEpisodes();
     })();
+    return () => {
+      if (audioRef.current) audioRef.current.pause();
+    };
   }, [loadEpisodes]);
 
-  // Poll active episode while RENDERING
+  // Poll while rendering
   useEffect(() => {
     if (!activeEp || activeEp.status !== "RENDERING") return;
     const timer = setInterval(async () => {
       try {
         const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${activeEp.id}`, { cache: "no-store" });
         if (res.ok) {
-          const updated: HsvmEpisode = await res.json();
+          const updated: StudioEpisode = await res.json();
           setActiveEp(updated);
           if (updated.status !== "RENDERING") {
             loadEpisodes();
@@ -166,10 +235,35 @@ export default function HoSoViMoStudioPage() {
     return () => clearInterval(timer);
   }, [activeEp, loadEpisodes]);
 
+  const handleAnalyzeReference = async () => {
+    const clean = referenceUrl.trim();
+    if (!clean) return;
+    setErrorMsg(null);
+    setIsAnalyzingRef(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/analyze-reference`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Không phân tích được link mẫu.");
+      setRefAnalysis(data);
+      if (data.style_dna?.recommended_theme) setThemeId(data.style_dna.recommended_theme);
+      if (data.style_dna?.suggested_broll_query && !brollQuery) {
+        setBrollQuery(data.style_dna.suggested_broll_query);
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi phân tích link mẫu.");
+    } finally {
+      setIsAnalyzingRef(false);
+    }
+  };
+
   const handleGenerateScript = async (e: React.FormEvent) => {
     e.preventDefault();
     if (topic.trim().length < 10) {
-      setErrorMsg("Nhập chủ đề và số liệu chi tiết hơn (tối thiểu 10 ký tự).");
+      setErrorMsg("Nhập ý tưởng / prompt của bạn (tối thiểu 10 ký tự).");
       return;
     }
     setErrorMsg(null);
@@ -180,15 +274,22 @@ export default function HoSoViMoStudioPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           topic,
-          brand_name: brandName,
-          episode_code: episodeCode,
+          reference_url: referenceUrl.trim(),
+          reference_style: refAnalysis || undefined,
+          voice_key: voiceKey,
+          theme_id: themeId,
+          frame_style: frameStyle,
+          brand_name: brandName.trim(),
+          episode_code: episodeCode.trim(),
           location_preset: locationPreset,
-          broll_query: brollQuery || undefined,
+          broll_query: brollQuery.trim() || undefined,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Không tạo được kịch bản");
+      if (!res.ok) throw new Error(data.detail || "Không tạo được kịch bản.");
       setActiveEp(data);
+      if (data.reference_style) setRefAnalysis(data.reference_style);
+      setOpenSceneIdx(0);
       loadEpisodes();
     } catch (err: any) {
       setErrorMsg(err?.message || "Lỗi gọi AI viết kịch bản.");
@@ -201,11 +302,13 @@ export default function HoSoViMoStudioPage() {
     setErrorMsg(null);
     const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${id}`, { cache: "no-store" });
     if (res.ok) {
-      setActiveEp(await res.json());
+      const ep: StudioEpisode = await res.json();
+      setActiveEp(ep);
+      setOpenSceneIdx(0);
     }
   };
 
-  const saveActiveEpisode = async (epToSave?: HsvmEpisode) => {
+  const saveActiveEpisode = async (epToSave?: StudioEpisode) => {
     const ep = epToSave || activeEp;
     if (!ep) return null;
     setIsSaving(true);
@@ -215,30 +318,29 @@ export default function HoSoViMoStudioPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(ep),
       });
-      if (!res.ok) throw new Error("Lưu thất bại");
-      const saved: HsvmEpisode = await res.json();
+      if (!res.ok) throw new Error("Lưu thất bại.");
+      const saved: StudioEpisode = await res.json();
       setActiveEp(saved);
       loadEpisodes();
       return saved;
     } catch (err: any) {
-      setErrorMsg(err?.message || "Lưu thất bại");
+      setErrorMsg(err?.message || "Lưu thất bại.");
       return null;
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleRefreshThumb = async () => {
-    if (!activeEp) return;
+  const handleRefreshThumb = async (overrideEp?: StudioEpisode) => {
+    const target = overrideEp || activeEp;
+    if (!target) return;
     setIsUpdatingThumb(true);
     try {
-      await saveActiveEpisode(activeEp);
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${activeEp.id}/preview-thumb`, {
+      await saveActiveEpisode(target);
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${target.id}/preview-thumb`, {
         method: "POST",
       });
-      if (res.ok) {
-        setActiveEp(await res.json());
-      }
+      if (res.ok) setActiveEp(await res.json());
     } finally {
       setIsUpdatingThumb(false);
     }
@@ -259,33 +361,14 @@ export default function HoSoViMoStudioPage() {
       loadEpisodes();
     } else {
       const d = await res.json().catch(() => ({}));
-      setErrorMsg(d.detail || "Không thể khởi chạy xuất video.");
+      setErrorMsg(d.detail || "Không thể bắt đầu xuất video.");
     }
   };
 
-  const handleDeleteEpisode = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDeleteEpisode = async (id: string) => {
     await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${id}`, { method: "DELETE" });
     if (activeEp?.id === id) setActiveEp(null);
     loadEpisodes();
-  };
-
-  const updateScene = (idx: number, patch: Partial<HsvmScene>) => {
-    if (!activeEp) return;
-    const scenes = activeEp.scenes.map((sc, i) => (i === idx ? { ...sc, ...patch } : sc));
-    setActiveEp({ ...activeEp, scenes });
-  };
-
-  const updateSceneItem = (scIdx: number, itemIdx: number, patch: Partial<SceneItem>) => {
-    if (!activeEp) return;
-    const scenes = activeEp.scenes.map((sc, i) => {
-      if (i !== scIdx) return sc;
-      const items = [...(sc.items || [])];
-      while (items.length <= itemIdx) items.push({ label: "", value: "", sub: "", weight: 0.6 });
-      items[itemIdx] = { ...items[itemIdx], ...patch };
-      return { ...sc, items };
-    });
-    setActiveEp({ ...activeEp, scenes });
   };
 
   const copyText = (key: string, text: string) => {
@@ -294,634 +377,796 @@ export default function HoSoViMoStudioPage() {
     setTimeout(() => setCopiedKey(null), 1800);
   };
 
+  const updateScene = (idx: number, patch: Partial<StudioScene>) => {
+    if (!activeEp) return;
+    const next = [...activeEp.scenes];
+    next[idx] = { ...next[idx], ...patch };
+    setActiveEp({ ...activeEp, scenes: next });
+  };
+
+  const updateCover = (patch: Partial<StudioCover>) => {
+    if (!activeEp) return;
+    setActiveEp({ ...activeEp, cover: { ...activeEp.cover, ...patch } });
+  };
+
+  const voices = meta?.voices || [
+    { id: "north_male", label: "Nam Miền Bắc (Hà Nội)", desc: "Ấm áp, sắc bén, kể chuyện cuốn", preview_url: "/api/v1/hosovimo/voice-preview/north_male" },
+    { id: "north_female", label: "Nữ Miền Bắc (Hà Nội)", desc: "Trong trẻo, rõ chữ, truyền cảm", preview_url: "/api/v1/hosovimo/voice-preview/north_female" },
+  ];
+  const themes = meta?.themes || [
+    { id: "amber_night", label: "Vàng Đêm · Phân tích", hex: "#F5A623" },
+    { id: "cyan_radar", label: "Xanh Radar · Công nghệ", hex: "#22D3EE" },
+    { id: "crimson_pulse", label: "Đỏ Tin Nóng · Cảnh báo", hex: "#F43F5E" },
+  ];
+  const frameStyles = meta?.frame_styles || [
+    { id: "tiktok_frame", label: "Khung TikTok chuẩn", desc: "Viền mảnh + thanh tiêu đề + phụ đề an toàn" },
+    { id: "minimal_clean", label: "Tối giản (không viền)", desc: "Chỉ giữ tiến độ + phụ đề" },
+  ];
+
   const totalWords = activeEp
     ? activeEp.scenes.reduce((acc, s) => acc + (s.narration || "").trim().split(/\s+/).filter(Boolean).length, 0)
     : 0;
 
   return (
     <div className="min-h-screen bg-[#0B1018] text-slate-100">
-      {/* Top Broadcast Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#0B1018]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 ring-1 ring-amber-400/50">
-              <Film className="h-5 w-5 text-amber-400" />
+      {/* Clean Minimal Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#0B1018]/92 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#F5A623] to-[#22D3EE] flex items-center justify-center text-[#0B1018] font-black text-sm">
+              AI
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-black tracking-wide text-amber-400 sm:text-lg">
-                  HỒ SƠ VĨ MÔ STUDIO
-                </h1>
-                <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-[11px] font-bold text-cyan-300 ring-1 ring-cyan-400/30">
-                  V2.5 ENGINE
-                </span>
+              <div className="font-bold text-sm sm:text-base tracking-tight text-white leading-tight">
+                AI Video Studio
               </div>
-              <p className="text-xs text-slate-400">
-                Vệ tinh Esri thật · B-roll Pixabay · Đồ họa Navy-Amber · Giọng Hà Nội cố định
-              </p>
+              <div className="text-[11px] text-slate-400 hidden sm:block">
+                Dán link video mẫu + nhập ý tưởng → xuất video TikTok 9:16
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <span
-              className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold sm:inline-flex ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
                 healthOk
-                  ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                  : "bg-slate-800 text-slate-400"
+                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                  : healthOk === false
+                  ? "bg-red-500/10 text-red-300 border-red-500/30"
+                  : "bg-slate-800 text-slate-400 border-slate-700"
               }`}
             >
-              <span className={`h-2 w-2 rounded-full ${healthOk ? "bg-emerald-400" : "bg-slate-500"}`} />
-              {healthOk ? "Server sẵn sàng" : "Đang kết nối..."}
+              <span className={`w-1.5 h-1.5 rounded-full ${healthOk ? "bg-emerald-400" : "bg-slate-500"}`} />
+              {healthOk ? "Sẵn sàng" : healthOk === false ? "Mất kết nối" : "..."}
             </span>
             <a
               href="/_auth/logout"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg border border-slate-800 hover:border-slate-700 transition"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="w-3.5 h-3.5" />
               Thoát
             </a>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-        {/* LEFT COLUMN: Script Generator + Saved Episodes */}
-        <section className="space-y-6 lg:col-span-4">
-          <form
-            onSubmit={handleGenerateScript}
-            className="rounded-2xl border border-slate-800 bg-[#111827]/90 p-5 shadow-xl"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-amber-400">
-                <Sparkles className="h-4 w-4" />
-                1. Nhập Chủ Đề & Số Liệu
-              </h2>
-            </div>
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {errorMsg && (
+          <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-red-500/10 border border-red-500/40 text-red-200 text-sm">
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
 
-            {/* Quick Starter Presets */}
-            {meta?.starters && (
-              <div className="mb-4">
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  Mẫu chủ đề nóng (bấm điền nhanh):
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {meta.starters.map((st, i) => (
+        {/* STEP 1: ULTRA-SIMPLE CREATE FORM */}
+        <section className="rounded-2xl border border-slate-800 bg-[#101826] p-5 sm:p-6 shadow-2xl">
+          <form onSubmit={handleGenerateScript} className="space-y-5">
+            {/* 1. Reference Sample Video URL */}
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                <Link2 className="w-3.5 h-3.5 text-[#22D3EE]" />
+                1. Link video mẫu muốn làm giống phong cách <span className="text-slate-500 normal-case font-normal">(TikTok / YouTube / Reels — không bắt buộc)</span>
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={referenceUrl}
+                  onChange={(e) => {
+                    setReferenceUrl(e.target.value);
+                    if (!e.target.value.trim()) setRefAnalysis(null);
+                  }}
+                  placeholder="Dán link TikTok, YouTube Shorts hoặc Reels mẫu vào đây (vd: https://www.tiktok.com/@...)"
+                  className="flex-1 rounded-xl bg-[#0B1018] border border-slate-700/80 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#22D3EE] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={!referenceUrl.trim() || isAnalyzingRef}
+                  onClick={handleAnalyzeReference}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-45 border border-slate-700 text-xs font-semibold text-cyan-300 transition shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isAnalyzingRef ? "animate-spin" : ""}`} />
+                  {isAnalyzingRef ? "Đang phân tích..." : "Học phong cách"}
+                </button>
+              </div>
+
+              {refAnalysis && (
+                <div className="mt-2.5 rounded-xl bg-cyan-500/8 border border-cyan-500/30 p-3 text-xs text-slate-200 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-cyan-300">
+                      Đã học phong cách {refAnalysis.author ? `từ ${refAnalysis.author}` : `(${refAnalysis.platform.toUpperCase()})`}
+                      {refAnalysis.title ? ` — ${refAnalysis.title.slice(0, 70)}` : ""}
+                    </span>
                     <button
                       type="button"
-                      key={i}
+                      onClick={() => {
+                        setRefAnalysis(null);
+                        setReferenceUrl("");
+                      }}
+                      className="text-slate-400 hover:text-white text-[11px]"
+                    >
+                      Bỏ link
+                    </button>
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">{refAnalysis.style_dna.summary}</p>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Prompt / Topic */}
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  2. Prompt / Ý tưởng &amp; số liệu của bạn
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {(meta?.starters || []).map((st, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
                       onClick={() => {
                         setTopic(st.topic);
                         setLocationPreset(st.location);
                         setBrollQuery(st.broll_query);
+                        if (st.theme_id) setThemeId(st.theme_id);
+                        if (st.reference_url) setReferenceUrl(st.reference_url);
+                        setRefAnalysis(null);
                       }}
-                      className="rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-left text-[11px] font-medium text-cyan-300 transition hover:border-amber-400/60 hover:text-amber-300"
+                      className="text-[11px] px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-[#F5A623]/20 hover:text-[#F5A623] border border-slate-700/80 text-slate-300 transition"
                     >
-                      {st.title.slice(0, 34)}...
+                      Gợi ý: {st.title}
                     </button>
                   ))}
                 </div>
               </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-300">Tên kênh</label>
-                <input
-                  value={brandName}
-                  onChange={(e) => setBrandName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-300">Mã tập</label>
-                <input
-                  value={episodeCode}
-                  onChange={(e) => setEpisodeCode(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="mt-3">
-              <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-300">
-                <MapPin className="h-3.5 w-3.5 text-cyan-400" />
-                Tọa độ vệ tinh thật (2,4 giây mở đầu)
-              </label>
-              <select
-                value={locationPreset}
-                onChange={(e) => setLocationPreset(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-              >
-                {(meta?.locations || []).map((loc) => (
-                  <option key={loc.id} value={loc.id}>
-                    {loc.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="mt-3">
-              <label className="mb-1 block text-xs font-semibold text-slate-300">
-                Từ khóa B-roll Pixabay (tiếng Anh, tùy chọn)
-              </label>
-              <input
-                value={brollQuery}
-                onChange={(e) => setBrollQuery(e.target.value)}
-                placeholder="VD: hanoi skyline traffic, microchip circuit, cargo ship"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-amber-400 focus:outline-none"
-              />
-            </div>
-
-            <div className="mt-3">
-              <label className="mb-1 block text-xs font-semibold text-slate-300">
-                Chủ đề & Các con số thật muốn phân tích
-              </label>
               <textarea
-                rows={6}
+                rows={4}
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="Nhập chủ đề + 3-5 con số thật + góc nhìn sắc bén..."
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm leading-relaxed text-white placeholder:text-slate-600 focus:border-amber-400 focus:outline-none"
+                placeholder="Nhập chủ đề, ý chính, con số hoặc góc nhìn bạn muốn làm video... Ví dụ: Phân tích vì sao giá chung cư tăng mạnh trong khi lương người trẻ không theo kịp, rút ra 3 bài học giữ tiền..."
+                className="w-full rounded-xl bg-[#0B1018] border border-slate-700/80 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-[#F5A623] focus:outline-none leading-relaxed"
               />
             </div>
 
-            {errorMsg && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isGenerating}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:opacity-50"
-            >
-              {isGenerating ? (
-                <>
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                  Đang viết kịch bản 9 cảnh...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  Tạo Kịch Bản 9 Cảnh Bằng AI
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Saved Episodes History */}
-          <div className="rounded-2xl border border-slate-800 bg-[#111827]/90 p-5">
-            <h3 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-cyan-400">
-              <Clock className="h-4 w-4" />
-              Các tập đã lưu ({episodes.length})
-            </h3>
-            {episodes.length === 0 ? (
-              <p className="text-xs text-slate-500">Chưa có tập nào. Bấm tạo kịch bản ở trên để bắt đầu.</p>
-            ) : (
-              <div className="space-y-2">
-                {episodes.map((ep) => (
-                  <div
-                    key={ep.id}
-                    onClick={() => openEpisode(ep.id)}
-                    className={`group flex cursor-pointer items-center justify-between rounded-xl border p-3 transition ${
-                      activeEp?.id === ep.id
-                        ? "border-amber-400/70 bg-amber-500/10"
-                        : "border-slate-800 bg-slate-950/70 hover:border-slate-600"
-                    }`}
-                  >
-                    <div className="min-w-0 pr-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold text-amber-400">{ep.episode_code}</span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                            ep.status === "COMPLETED"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : ep.status === "RENDERING"
-                              ? "bg-cyan-500/20 text-cyan-300"
-                              : ep.status === "FAILED"
-                              ? "bg-red-500/20 text-red-300"
-                              : "bg-slate-800 text-slate-400"
+            {/* 3. Voice (2 Northern VN Voices) + TikTok Frame + Color Theme */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
+              {/* Voices */}
+              <div className="lg:col-span-5">
+                <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                  <Mic className="w-3.5 h-3.5 text-[#F5A623]" />
+                  Giọng đọc Miền Bắc (chuẩn Hà Nội)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {voices.map((v) => {
+                    const selected = voiceKey === v.id;
+                    const isPlaying = playingVoice === v.id;
+                    return (
+                      <div
+                        key={v.id}
+                        onClick={() => setVoiceKey(v.id)}
+                        className={`cursor-pointer rounded-xl border p-2.5 transition flex flex-col justify-between gap-2 ${
+                          selected
+                            ? "border-[#F5A623] bg-[#F5A623]/12 text-white"
+                            : "border-slate-800 bg-[#0B1018] text-slate-300 hover:border-slate-700"
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-bold leading-snug">{v.label}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{v.desc}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleVoicePreview(v.id, v.preview_url);
+                          }}
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg w-fit transition ${
+                            isPlaying
+                              ? "bg-[#F5A623] text-[#0B1018]"
+                              : "bg-slate-800 hover:bg-slate-700 text-slate-200"
                           }`}
                         >
-                          {ep.status === "RENDERING" ? `${ep.progress}%` : ep.status}
-                        </span>
+                          {isPlaying ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                          {isPlaying ? "Dừng" : "Nghe thử"}
+                        </button>
                       </div>
-                      <p className="mt-0.5 truncate text-xs font-semibold text-slate-200">{ep.title}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => handleDeleteEpisode(ep.id, e)}
-                      className="rounded-lg p-1.5 text-slate-500 opacity-60 hover:bg-red-500/15 hover:text-red-400 group-hover:opacity-100"
-                      title="Xóa tập này"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
+                    );
+                  })}
+                </div>
               </div>
-            )}
-          </div>
+
+              {/* TikTok Frame */}
+              <div className="lg:col-span-4">
+                <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                  <Smartphone className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  Khung hiển thị TikTok
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {frameStyles.map((fs) => {
+                    const selected = frameStyle === fs.id;
+                    return (
+                      <button
+                        key={fs.id}
+                        type="button"
+                        onClick={() => setFrameStyle(fs.id)}
+                        className={`text-left rounded-xl border p-2.5 transition ${
+                          selected
+                            ? "border-[#22D3EE] bg-cyan-500/12 text-white"
+                            : "border-slate-800 bg-[#0B1018] text-slate-300 hover:border-slate-700"
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{fs.label}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">{fs.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Color Theme */}
+              <div className="lg:col-span-3">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                  Tông màu video
+                </label>
+                <div className="flex flex-col gap-1.5">
+                  {themes.map((t) => {
+                    const selected = themeId === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setThemeId(t.id)}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                          selected
+                            ? "border-slate-400 bg-slate-800 text-white"
+                            : "border-slate-800 bg-[#0B1018] text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: t.hex }} />
+                        <span className="truncate">{t.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Optional Advanced Drawer (Collapsed by default for simplicity!) */}
+            <details className="rounded-xl border border-slate-800/80 bg-[#0B1018]/70 px-4 py-2.5">
+              <summary className="cursor-pointer flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-slate-200 select-none">
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Tùy chọn thêm (Tên kênh, Số tập, Địa điểm bản đồ mở đầu, FPS) — không cần chỉnh cũng chạy đẹp
+              </summary>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mt-3 pt-3 border-t border-slate-800/70">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Tên kênh (để trống = không gắn)</label>
+                  <input
+                    value={brandName}
+                    onChange={(e) => setBrandName(e.target.value)}
+                    placeholder="VD: Kênh của bạn"
+                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Số tập / Nhãn phụ</label>
+                  <input
+                    value={episodeCode}
+                    onChange={(e) => setEpisodeCode(e.target.value)}
+                    placeholder="VD: TẬP 01 (hoặc trống)"
+                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Bản đồ vệ tinh cảnh 1</label>
+                  <select
+                    value={locationPreset}
+                    onChange={(e) => setLocationPreset(e.target.value)}
+                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
+                  >
+                    {(meta?.locations || []).map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Từ khóa B-roll (tiếng Anh)</label>
+                  <input
+                    value={brollQuery}
+                    onChange={(e) => setBrollQuery(e.target.value)}
+                    placeholder="AI tự chọn theo chủ đề"
+                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Độ mượt khung hình</label>
+                  <select
+                    value={fps}
+                    onChange={(e) => setFps(Number(e.target.value))}
+                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
+                  >
+                    <option value={30}>30 FPS (Nhanh ~2 phút)</option>
+                    <option value={60}>60 FPS (Siêu mượt ~4 phút)</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+
+            {/* Primary CTA */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-400">
+                AI sẽ tự viết 9 cảnh kèm đồ họa số liệu, tạo ảnh bìa 9:16 và chuẩn bị sẵn Caption TikTok.
+              </div>
+              <button
+                type="submit"
+                disabled={isGenerating}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#F5A623] to-[#f59e0b] hover:brightness-110 disabled:opacity-55 text-[#0B1018] font-extrabold text-sm shadow-lg shadow-[#F5A623]/20 transition w-full sm:w-auto"
+              >
+                <Sparkles className={`w-4 h-4 ${isGenerating ? "animate-spin" : ""}`} />
+                {isGenerating ? "AI đang viết kịch bản & dựng ảnh bìa..." : "Tạo Kịch Bản & Ảnh Bìa"}
+              </button>
+            </div>
+          </form>
         </section>
 
-        {/* RIGHT COLUMN: Cover Studio + Render Output + 9-Scene Editor */}
-        <section className="space-y-6 lg:col-span-8">
-          {!activeEp ? (
-            <div className="flex min-h-[520px] flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-[#111827]/40 p-10 text-center">
-              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/10 ring-1 ring-amber-400/30">
-                <Layers className="h-7 w-7 text-amber-400" />
-              </div>
-              <h2 className="text-lg font-extrabold text-white">Studio chuyên biệt cho HỒ SƠ VĨ MÔ</h2>
-              <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-400">
-                Chọn 1 mẫu chủ đề bên trái hoặc gõ số liệu mới của bạn rồi bấm{" "}
-                <strong className="text-amber-400">Tạo Kịch Bản 9 Cảnh</strong>. Bạn sẽ duyệt được cả ảnh bìa 3:4 lẫn
-                từng cảnh trước khi bấm xuất MP4.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* Render Action Bar + Progress + Final Video Player */}
-              <div className="rounded-2xl border border-amber-500/35 bg-[#111827] p-5 shadow-2xl">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-xs font-bold text-cyan-400">
-                      <span>{activeEp.brand_name}</span>
-                      <span>•</span>
-                      <span>{activeEp.episode_code}</span>
-                      <span>•</span>
-                      <span>{activeEp.scenes.length} cảnh ({totalWords} từ ≈ {Math.round(totalWords / 4.1)}s)</span>
-                    </div>
-                    <input
-                      value={activeEp.title}
-                      onChange={(e) => setActiveEp({ ...activeEp, title: e.target.value })}
-                      className="mt-1 w-full bg-transparent text-lg font-black text-white focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={fps}
-                      onChange={(e) => setFps(Number(e.target.value))}
-                      className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-slate-200"
-                    >
-                      <option value={30}>30 FPS (Nhanh ~2p)</option>
-                      <option value={60}>60 FPS (Mượt ~4p)</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => saveActiveEpisode()}
-                      disabled={isSaving}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-bold text-slate-200 hover:border-slate-500"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      {isSaving ? "Đang lưu..." : "Lưu"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleStartRender}
-                      disabled={activeEp.status === "RENDERING"}
-                      className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 px-5 py-2.5 text-sm font-black text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110 disabled:opacity-50"
-                    >
-                      {activeEp.status === "RENDERING" ? (
-                        <>
-                          <RefreshCw className="h-4 w-4 animate-spin" />
-                          Đang xuất {activeEp.progress}%
-                        </>
-                      ) : (
-                        <>
-                          <Film className="h-4 w-4" />
-                          Xuất Video MP4
-                        </>
-                      )}
-                    </button>
-                  </div>
+        {/* STEP 2 & 3: REVIEW SCRIPT + TIKTOK PREVIEW + RENDER */}
+        {activeEp && (
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* LEFT: Compact Editable 9-Scene Script */}
+            <div className="lg:col-span-7 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#101826] border border-slate-800 rounded-2xl p-4">
+                <div>
+                  <div className="text-xs text-slate-400">Kịch bản đang mở · {activeEp.scenes.length} cảnh · ~{totalWords} từ (~{Math.round(totalWords / 3.9)}s)</div>
+                  <input
+                    value={activeEp.title}
+                    onChange={(e) => setActiveEp({ ...activeEp, title: e.target.value })}
+                    className="mt-0.5 bg-transparent font-bold text-base text-white focus:outline-none border-b border-transparent focus:border-[#F5A623] w-full"
+                  />
                 </div>
-
-                {/* Live Progress Bar */}
-                {activeEp.status === "RENDERING" && (
-                  <div className="mt-4">
-                    <div className="mb-1.5 flex justify-between text-xs font-semibold">
-                      <span className="text-cyan-300">{activeEp.step_message}</span>
-                      <span className="text-amber-400">{activeEp.progress}%</span>
-                    </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-amber-400 transition-all duration-500"
-                        style={{ width: `${Math.max(4, activeEp.progress)}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {activeEp.status === "FAILED" && activeEp.error && (
-                  <div className="mt-4 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300">
-                    <strong>Lỗi dựng video:</strong> {activeEp.error}
-                  </div>
-                )}
-
-                {/* Final Rendered Output Player + Download + Copy TikTok Kit */}
-                {activeEp.status === "COMPLETED" && activeEp.video_url && (
-                  <div className="mt-5 grid grid-cols-1 gap-5 rounded-2xl border border-emerald-500/35 bg-slate-950/90 p-4 md:grid-cols-12">
-                    <div className="flex justify-center md:col-span-5">
-                      <video
-                        key={activeEp.video_url}
-                        src={activeEp.video_url}
-                        controls
-                        playsInline
-                        className="max-h-[430px] rounded-xl border border-slate-700 bg-black shadow-2xl"
-                      />
-                    </div>
-                    <div className="flex flex-col justify-between space-y-4 md:col-span-7">
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap gap-2">
-                          <a
-                            href={activeEp.video_url}
-                            download={`HOSOVIMO_${activeEp.id}.mp4`}
-                            className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-black text-slate-950 hover:brightness-110"
-                          >
-                            <Download className="h-4 w-4" />
-                            Tải Video MP4
-                          </a>
-                          {activeEp.thumb_url && (
-                            <a
-                              href={activeEp.thumb_url}
-                              download={`HOSOVIMO_${activeEp.id}_THUMB.jpg`}
-                              className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/50 bg-cyan-500/10 px-4 py-2.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/20"
-                            >
-                              <Download className="h-4 w-4" />
-                              Tải Ảnh Bìa 3:4
-                            </a>
-                          )}
-                        </div>
-
-                        <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3">
-                          <div className="mb-1 flex items-center justify-between">
-                            <span className="text-[11px] font-bold uppercase text-amber-400">Caption đăng TikTok</span>
-                            <button
-                              type="button"
-                              onClick={() => copyText("cap", activeEp.tiktok_caption)}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-300 hover:text-white"
-                            >
-                              {copiedKey === "cap" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                              {copiedKey === "cap" ? "Đã copy" : "Copy"}
-                            </button>
-                          </div>
-                          <p className="text-xs leading-relaxed text-slate-200">{activeEp.tiktok_caption}</p>
-                        </div>
-
-                        <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3">
-                          <div className="mb-1 flex items-center justify-between">
-                            <span className="text-[11px] font-bold uppercase text-cyan-400">Bình luận ghim 2 phe</span>
-                            <button
-                              type="button"
-                              onClick={() => copyText("pin", activeEp.pinned_comment)}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-300 hover:text-white"
-                            >
-                              {copiedKey === "pin" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                              {copiedKey === "pin" ? "Đã copy" : "Copy"}
-                            </button>
-                          </div>
-                          <p className="text-xs leading-relaxed text-slate-200">{activeEp.pinned_comment}</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => saveActiveEpisode()}
+                  disabled={isSaving}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {isSaving ? "Đang lưu..." : "Lưu sửa"}
+                </button>
               </div>
 
-              {/* Cover Thumbnail Editor */}
-              <div className="grid grid-cols-1 gap-5 rounded-2xl border border-slate-800 bg-[#111827]/90 p-5 md:grid-cols-12">
-                <div className="flex flex-col items-center md:col-span-4">
-                  {activeEp.thumb_url ? (
-                    <img
-                      src={activeEp.thumb_url}
-                      alt="Cover preview"
-                      className="max-h-[300px] rounded-xl border border-slate-700 shadow-lg"
-                    />
-                  ) : (
-                    <div className="flex h-[260px] w-[146px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-xs text-slate-500">
-                      Chưa có bìa
-                    </div>
-                  )}
+              {/* Cover Text Quick Edit */}
+              <div className="rounded-2xl border border-slate-800 bg-[#101826] p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#F5A623]">Chữ trên Ảnh bìa</span>
                   <button
                     type="button"
-                    onClick={handleRefreshThumb}
+                    onClick={() => handleRefreshThumb()}
                     disabled={isUpdatingThumb}
-                    className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/20"
+                    className="inline-flex items-center gap-1 text-xs text-cyan-300 hover:text-cyan-200 font-semibold"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isUpdatingThumb ? "animate-spin" : ""}`} />
-                    Vẽ lại ảnh bìa (0,5s)
+                    <RefreshCw className={`w-3.5 h-3.5 ${isUpdatingThumb ? "animate-spin" : ""}`} />
+                    Cập nhật ảnh bìa
                   </button>
                 </div>
-
-                <div className="space-y-3 md:col-span-8">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-400">
-                    2. Chỉnh Ảnh Bìa 3:4 Chuẩn TikTok
-                  </h3>
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-400">Dòng vàng chính</label>
-                      <input
-                        value={activeEp.cover?.line1 || ""}
-                        onChange={(e) =>
-                          setActiveEp({ ...activeEp, cover: { ...activeEp.cover, line1: e.target.value } })
-                        }
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-amber-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-400">Dòng trắng số liệu</label>
-                      <input
-                        value={activeEp.cover?.line2 || ""}
-                        onChange={(e) =>
-                          setActiveEp({ ...activeEp, cover: { ...activeEp.cover, line2: e.target.value } })
-                        }
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-400">Thanh đỏ Hook</label>
-                      <input
-                        value={activeEp.cover?.red_bar || ""}
-                        onChange={(e) =>
-                          setActiveEp({ ...activeEp, cover: { ...activeEp.cover, red_bar: e.target.value } })
-                        }
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-red-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-400">Thanh số liệu đáy</label>
-                      <input
-                        value={activeEp.cover?.bottom_ticker || ""}
-                        onChange={(e) =>
-                          setActiveEp({ ...activeEp, cover: { ...activeEp.cover, bottom_ticker: e.target.value } })
-                        }
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-cyan-300"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[0, 1, 2].map((pi) => (
-                      <div key={pi}>
-                        <label className="mb-1 block text-[10px] font-semibold text-slate-500">
-                          Đạo cụ bìa #{pi + 1}
-                        </label>
-                        <select
-                          value={(activeEp.cover?.props || ["condo", "gold", "compass"])[pi] || "compass"}
-                          onChange={(e) => {
-                            const next = [...(activeEp.cover?.props || ["condo", "gold", "compass"])];
-                            next[pi] = e.target.value;
-                            setActiveEp({ ...activeEp, cover: { ...activeEp.cover, props: next } });
-                          }}
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200"
-                        >
-                          {(meta?.props || []).map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={activeEp.cover?.line1 || ""}
+                    onChange={(e) => updateCover({ line1: e.target.value })}
+                    placeholder="Dòng chính nổi bật"
+                    className="rounded-lg bg-[#0B1018] border border-slate-800 px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    value={activeEp.cover?.line2 || ""}
+                    onChange={(e) => updateCover({ line2: e.target.value })}
+                    placeholder="Dòng phụ số liệu"
+                    className="rounded-lg bg-[#0B1018] border border-slate-800 px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    value={activeEp.cover?.red_bar || ""}
+                    onChange={(e) => updateCover({ red_bar: e.target.value })}
+                    placeholder="Thanh đỏ câu hỏi hút click"
+                    className="rounded-lg bg-[#0B1018] border border-slate-800 px-3 py-2 text-xs text-white sm:col-span-2"
+                  />
                 </div>
               </div>
 
-              {/* 9-Scene Script & Visual Choreography Editor */}
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="flex items-center gap-2 text-sm font-extrabold uppercase tracking-wider text-cyan-400">
-                    <Mic className="h-4 w-4 text-amber-400" />
-                    3. Duyệt & Sửa 9 Cảnh (Tự chia 3 khối giọng Hà Nội)
-                  </h3>
-                  <span className="text-xs text-slate-400">Nhớ sửa lời đọc viết rõ số để phát âm tự nhiên</span>
-                </div>
-
+              {/* 9 Compact Accordion Scenes */}
+              <div className="space-y-2">
                 {activeEp.scenes.map((sc, idx) => {
-                  const wc = (sc.narration || "").trim().split(/\s+/).filter(Boolean).length;
+                  const isOpen = openSceneIdx === idx;
                   return (
-                    <div
-                      key={idx}
-                      className="rounded-2xl border border-slate-800 bg-[#111827]/90 p-4 transition hover:border-slate-700"
-                    >
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-black text-amber-400">
-                            CẢNH {String(idx + 1).padStart(2, "0")}
-                          </span>
-                          <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-300">
-                            Khối giọng {idx < 3 ? 1 : idx < 6 ? 2 : 3} · {wc} từ
-                          </span>
+                    <div key={idx} className="rounded-xl border border-slate-800 bg-[#101826] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setOpenSceneIdx(isOpen ? null : idx)}
+                        className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-800/40 transition"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-800 text-[#F5A623]">
+                              Cảnh {idx + 1}
+                            </span>
+                            <span className="text-xs font-bold text-white truncate">
+                              {sc.headline1} {sc.headline2 ? `· ${sc.headline2}` : ""}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 truncate mt-1">{sc.narration}</p>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          <select
-                            value={sc.template}
-                            onChange={(e) => updateScene(idx, { template: e.target.value })}
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-cyan-300"
-                          >
-                            {(meta?.templates || []).map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.label}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            value={sc.prop}
-                            onChange={(e) => updateScene(idx, { prop: e.target.value })}
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-semibold text-amber-300"
-                          >
-                            {(meta?.props || []).map((p) => (
-                              <option key={p.id} value={p.id}>
-                                Đạo cụ: {p.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
+                        {isOpen ? (
+                          <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                        )}
+                      </button>
 
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                        <div>
-                          <label className="mb-1 block text-[11px] text-slate-400">Tiêu đề dòng 1</label>
-                          <input
-                            value={sc.headline1 || ""}
-                            onChange={(e) => updateScene(idx, { headline1: e.target.value })}
-                            className="w-full rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[11px] text-slate-400">Tiêu đề dòng 2</label>
-                          <input
-                            value={sc.headline2 || ""}
-                            onChange={(e) => updateScene(idx, { headline2: e.target.value })}
-                            className="w-full rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-amber-300"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[11px] text-slate-400">Con số nổi bật</label>
-                          <input
-                            value={sc.hero_stat || ""}
-                            onChange={(e) => updateScene(idx, { hero_stat: e.target.value })}
-                            className="w-full rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs font-black text-cyan-300"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="mt-3">
-                        <label className="mb-1 block text-[11px] font-semibold text-amber-300">
-                          Lời đọc Voiceover (Giọng nam Hà Nội)
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={sc.narration || ""}
-                          onChange={(e) => updateScene(idx, { narration: e.target.value })}
-                          className="w-full rounded-lg border border-slate-700/80 bg-slate-950 p-2.5 text-sm leading-relaxed text-slate-100 focus:border-amber-400 focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        {[0, 1, 2].map((ii) => {
-                          const it = (sc.items || [])[ii] || { label: "", value: "", sub: "" };
-                          return (
-                            <div key={ii} className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
+                      {isOpen && (
+                        <div className="px-4 pb-4 pt-1 border-t border-slate-800/80 space-y-2.5">
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">Lời đọc Voiceover (sửa tự do)</label>
+                            <textarea
+                              rows={3}
+                              value={sc.narration}
+                              onChange={(e) => updateScene(idx, { narration: e.target.value })}
+                              className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-3 py-2 text-xs text-white leading-relaxed"
+                            />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div>
+                              <label className="block text-[11px] text-slate-400 mb-1">Tiêu đề 1</label>
                               <input
-                                value={it.label || ""}
-                                placeholder={`Nhãn số liệu #${ii + 1}`}
-                                onChange={(e) => updateSceneItem(idx, ii, { label: e.target.value })}
-                                className="mb-1 w-full bg-transparent text-[11px] font-semibold text-slate-400 focus:text-white focus:outline-none"
-                              />
-                              <input
-                                value={it.value || ""}
-                                placeholder="Giá trị"
-                                onChange={(e) => updateSceneItem(idx, ii, { value: e.target.value })}
-                                className="w-full bg-transparent text-xs font-black text-amber-300 focus:outline-none"
+                                value={sc.headline1}
+                                onChange={(e) => updateScene(idx, { headline1: e.target.value })}
+                                className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
                               />
                             </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <input
-                          value={sc.callout || ""}
-                          placeholder="Câu chốt ngắn hiển thị trong thẻ"
-                          onChange={(e) => updateScene(idx, { callout: e.target.value })}
-                          className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300"
-                        />
-                        <input
-                          value={sc.source || ""}
-                          placeholder="Nguồn trích dẫn (VD: GSO, Savills • 2026)"
-                          onChange={(e) => updateScene(idx, { source: e.target.value })}
-                          className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-400"
-                        />
-                      </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-400 mb-1">Tiêu đề 2</label>
+                              <input
+                                value={sc.headline2}
+                                onChange={(e) => updateScene(idx, { headline2: e.target.value })}
+                                className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-400 mb-1">Con số nổi bật</label>
+                              <input
+                                value={sc.hero_stat}
+                                onChange={(e) => updateScene(idx, { hero_stat: e.target.value })}
+                                className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2.5 py-1.5 text-xs text-[#F5A623] font-semibold"
+                              />
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] text-slate-400 mb-1">Kiểu đồ họa</label>
+                              <select
+                                value={sc.template}
+                                onChange={(e) => updateScene(idx, { template: e.target.value })}
+                                className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                              >
+                                {(meta?.templates || []).map((t) => (
+                                  <option key={t.id} value={t.id}>{t.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-400 mb-1">Đạo cụ minh họa</label>
+                              <select
+                                value={sc.prop}
+                                onChange={(e) => updateScene(idx, { prop: e.target.value })}
+                                className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                              >
+                                {(meta?.props || []).map((p) => (
+                                  <option key={p.id} value={p.id}>{p.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
-            </>
-          )}
-        </section>
+            </div>
+
+            {/* RIGHT: Sticky TikTok 9:16 Preview + Quick Export */}
+            <div className="lg:col-span-5 lg:sticky lg:top-20 space-y-4">
+              <div className="rounded-2xl border border-slate-800 bg-[#101826] p-4 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                    {activeEp.video_url ? "Video MP4 Hoàn Chỉnh" : "Xem trước 9:16"}
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showTikTokOverlay}
+                      onChange={(e) => setShowTikTokOverlay(e.target.checked)}
+                      className="accent-[#22D3EE]"
+                    />
+                    Khung an toàn TikTok
+                  </label>
+                </div>
+
+                {/* 9:16 Preview Stage with realistic TikTok Safe-Zone Overlay */}
+                <div className="relative mx-auto max-w-[290px] aspect-[9/16] rounded-2xl overflow-hidden bg-[#060911] border border-slate-700 shadow-2xl">
+                  {activeEp.video_url ? (
+                    <video
+                      key={activeEp.video_url}
+                      src={`${API_BASE_URL}${activeEp.video_url}`}
+                      poster={activeEp.thumb_url ? `${API_BASE_URL}${activeEp.thumb_url}` : undefined}
+                      controls
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
+                  ) : activeEp.thumb_url ? (
+                    <img
+                      src={`${API_BASE_URL}${activeEp.thumb_url}`}
+                      alt="Cover preview"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-xs text-slate-500">
+                      Chưa có ảnh bìa
+                    </div>
+                  )}
+
+                  {/* TikTok UI Safe-Zone Guide (pointer-events-none so video controls still work!) */}
+                  {showTikTokOverlay && (
+                    <div className="pointer-events-none absolute inset-0">
+                      {/* Top TikTok tabs zone */}
+                      <div className="absolute top-2 inset-x-0 flex justify-center gap-3 text-[9px] font-semibold text-white/45 tracking-wide">
+                        <span>Đang Follow</span>
+                        <span className="text-white/75 border-b border-white/70 pb-0.5">Dành cho bạn</span>
+                      </div>
+                      {/* Right TikTok action buttons safe zone */}
+                      <div className="absolute right-2 bottom-20 flex flex-col items-center gap-3 text-white/45">
+                        <div className="w-7 h-7 rounded-full border border-white/40 bg-black/30" />
+                        <div className="w-6 h-6 rounded-full bg-black/35 border border-white/30 flex items-center justify-center text-[9px]">♥</div>
+                        <div className="w-6 h-6 rounded-full bg-black/35 border border-white/30 flex items-center justify-center text-[9px]">💬</div>
+                        <div className="w-6 h-6 rounded-full bg-black/35 border border-white/30 flex items-center justify-center text-[9px]">★</div>
+                        <div className="w-6 h-6 rounded-full bg-black/35 border border-white/30 flex items-center justify-center text-[9px]">↗</div>
+                      </div>
+                      {/* Bottom caption zone */}
+                      <div className="absolute left-3 right-12 bottom-4 space-y-1">
+                        <div className="h-2 w-24 rounded bg-white/30" />
+                        <div className="h-1.5 w-36 rounded bg-white/20" />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Quick Voice / Theme / Frame Switch right before Render */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Giọng đọc</label>
+                    <select
+                      value={activeEp.voice_key || "north_male"}
+                      onChange={(e) => setActiveEp({ ...activeEp, voice_key: e.target.value })}
+                      className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2 py-1.5 text-[11px] text-white"
+                    >
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>{v.id === "north_male" ? "Nam Bắc" : "Nữ Bắc"}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Khung TikTok</label>
+                    <select
+                      value={activeEp.frame_style || "tiktok_frame"}
+                      onChange={(e) => {
+                        const updated = { ...activeEp, frame_style: e.target.value };
+                        setActiveEp(updated);
+                        handleRefreshThumb(updated);
+                      }}
+                      className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2 py-1.5 text-[11px] text-white"
+                    >
+                      <option value="tiktok_frame">Khung TikTok</option>
+                      <option value="minimal_clean">Tối giản</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Tông màu</label>
+                    <select
+                      value={activeEp.theme_id || "amber_night"}
+                      onChange={(e) => {
+                        const updated = { ...activeEp, theme_id: e.target.value };
+                        setActiveEp(updated);
+                        handleRefreshThumb(updated);
+                      }}
+                      className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2 py-1.5 text-[11px] text-white"
+                    >
+                      {themes.map((t) => (
+                        <option key={t.id} value={t.id}>{t.label.split("·")[0].trim()}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Render Progress */}
+                {activeEp.status === "RENDERING" && (
+                  <div className="rounded-xl bg-[#0B1018] border border-[#F5A623]/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#F5A623] font-semibold flex items-center gap-1.5">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        Đang dựng video...
+                      </span>
+                      <span className="font-mono text-white font-bold">{activeEp.progress}%</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#F5A623] to-[#22D3EE] transition-all duration-500"
+                        style={{ width: `${Math.max(4, activeEp.progress)}%` }}
+                      />
+                    </div>
+                    <div className="text-[11px] text-slate-400">{activeEp.step_message}</div>
+                  </div>
+                )}
+
+                {activeEp.status === "FAILED" && activeEp.error && (
+                  <div className="rounded-xl bg-red-500/10 border border-red-500/40 p-3 text-xs text-red-200">
+                    Lỗi dựng video: {activeEp.error}
+                  </div>
+                )}
+
+                {/* Export Button */}
+                <button
+                  type="button"
+                  disabled={activeEp.status === "RENDERING"}
+                  onClick={handleStartRender}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-[#22D3EE] to-[#06b6d4] hover:brightness-110 disabled:opacity-50 text-[#0B1018] font-extrabold text-sm shadow-lg shadow-cyan-500/20 transition"
+                >
+                  <Film className="w-4 h-4" />
+                  {activeEp.status === "RENDERING"
+                    ? "Đang xuất Video MP4..."
+                    : activeEp.video_url
+                    ? `Xuất lại Video MP4 (${fps} FPS)`
+                    : `Xuất Video MP4 (${fps} FPS)`}
+                </button>
+
+                {/* Download Buttons */}
+                {(activeEp.video_url || activeEp.thumb_url) && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {activeEp.video_url && (
+                      <a
+                        href={`${API_BASE_URL}${activeEp.video_url}`}
+                        download
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Tải Video MP4
+                      </a>
+                    )}
+                    {activeEp.thumb_url && (
+                      <a
+                        href={`${API_BASE_URL}${activeEp.thumb_url}`}
+                        download
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Tải Ảnh Bìa
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {/* 1-Click TikTok Caption & Pinned Comment */}
+                <div className="space-y-2 pt-2 border-t border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-400">Caption TikTok</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText("cap", activeEp.tiktok_caption || "")}
+                      className="inline-flex items-center gap-1 text-[11px] text-[#F5A623] hover:underline"
+                    >
+                      {copiedKey === "cap" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedKey === "cap" ? "Đã copy" : "Copy"}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-300 bg-[#0B1018] rounded-lg p-2.5 border border-slate-800/80 whitespace-pre-wrap">
+                    {activeEp.tiktok_caption}
+                  </p>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[11px] font-semibold text-slate-400">Bình luận ghim</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText("pin", activeEp.pinned_comment || "")}
+                      className="inline-flex items-center gap-1 text-[11px] text-[#22D3EE] hover:underline"
+                    >
+                      {copiedKey === "pin" ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedKey === "pin" ? "Đã copy" : "Copy"}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-300 bg-[#0B1018] rounded-lg p-2.5 border border-slate-800/80">
+                    {activeEp.pinned_comment}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* RECENT PROJECTS */}
+        {episodes.length > 0 && (
+          <section className="rounded-2xl border border-slate-800 bg-[#101826] p-4 sm:p-5">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+              <Clock className="w-3.5 h-3.5" />
+              Dự án gần đây ({episodes.length})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {episodes.map((ep) => (
+                <div
+                  key={ep.id}
+                  onClick={() => openEpisode(ep.id)}
+                  className={`cursor-pointer rounded-xl border p-3 flex items-center gap-3 transition ${
+                    activeEp?.id === ep.id
+                      ? "border-[#F5A623] bg-[#F5A623]/10"
+                      : "border-slate-800 bg-[#0B1018] hover:border-slate-700"
+                  }`}
+                >
+                  {ep.thumb_url ? (
+                    <img
+                      src={`${API_BASE_URL}${ep.thumb_url}`}
+                      alt=""
+                      className="w-11 h-16 rounded-lg object-cover border border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-16 rounded-lg bg-slate-800 shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-white truncate">{ep.title}</div>
+                    <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-400">
+                      <span>{ep.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"}</span>
+                      <span>·</span>
+                      <span
+                        className={
+                          ep.status === "COMPLETED"
+                            ? "text-emerald-400 font-semibold"
+                            : ep.status === "RENDERING"
+                            ? "text-[#F5A623] font-semibold"
+                            : "text-slate-400"
+                        }
+                      >
+                        {ep.status === "COMPLETED" ? "Đã có MP4" : ep.status === "RENDERING" ? `${ep.progress}%` : "Bản nháp"}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteEpisode(ep.id);
+                    }}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10"
+                    title="Xóa"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );

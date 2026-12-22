@@ -1,19 +1,23 @@
 import type { Metadata } from "next";
+import { Inter } from "next/font/google";
 import "./globals.css";
 
+const inter = Inter({ subsets: ["latin", "vietnamese"] });
+
 export const metadata: Metadata = {
-  title: "HỒ SƠ VĨ MÔ Studio | Tạo Video Phân Tích Vĩ Mô & Tài Chính",
-  description: "Studio chuyên biệt dựng video dọc 1080x1920 phong cách Hồ Sơ Vĩ Mô",
+  title: "AI Video Studio — Tạo Video Ngắn TikTok Từ Link Mẫu & Prompt",
+  description:
+    "Dán link video mẫu + nhập ý tưởng của bạn để tạo video TikTok 9:16 đồ họa sắc nét với giọng đọc Nam/Nữ miền Bắc chuẩn.",
 };
 
 export default function RootLayout({
   children,
-}: {
+}: Readonly<{
   children: React.ReactNode;
-}) {
+}>) {
   return (
-    <html lang="vi">
-      <body className="min-h-screen bg-[#0B1018] text-slate-100 antialiased selection:bg-amber-400/30">
+    <html lang="vi" className="dark">
+      <body className={`${inter.className} bg-[#0B1018] text-slate-100 antialiased min-h-screen`}>
         {children}
       </body>
     </html>

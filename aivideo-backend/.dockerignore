@@ -9,6 +9,8 @@ assets/hosovimo_ep*
 assets/audio/*.wav
 assets/audio/*.mp3
 !assets/audio/bgm_intel_doc_pulse.mp3
+!assets/audio/voice_preview_north_male.mp3
+!assets/audio/voice_preview_north_female.mp3
 *.mp4
 *.mov
 *.zip

@@ -22,6 +22,8 @@ aivideo-backend/assets/audio/*.mp3
 *.wav
 *.mp3
 !aivideo-backend/assets/audio/bgm_intel_doc_pulse.mp3
+!aivideo-backend/assets/audio/voice_preview_north_male.mp3
+!aivideo-backend/assets/audio/voice_preview_north_female.mp3
 *.zip
 *.jpg
 *.jpeg

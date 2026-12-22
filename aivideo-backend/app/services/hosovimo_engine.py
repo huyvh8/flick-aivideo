@@ -52,7 +52,94 @@ ASSETS_DIR = BASE_DIR / "assets"
 FONTS_DIR = ASSETS_DIR / "fonts"
 PROPS_DIR = ASSETS_DIR / "hosovimo_props"
 BGM_MP3 = ASSETS_DIR / "audio" / "bgm_intel_doc_pulse.mp3"
-VOICE_CFG = ASSETS_DIR / "audio" / "tsn_channel_voice.json"
+VOICES_CFG = ASSETS_DIR / "audio" / "voices_north_vn.json"
+
+DEFAULT_VOICES: Dict[str, Dict[str, Any]] = {
+    "north_male": {
+        "id": "north_male",
+        "label": "Nam Miền Bắc (Hà Nội)",
+        "desc": "Ấm áp, sắc bén, kể chuyện cuốn",
+        "voice_id": "voice_sfvz876qgbj2",
+        "edge_voice": "vi-VN-NamMinhNeural",
+        "speed": 1.07,
+        "style": (
+            "Giọng nam miền Bắc Hà Nội ấm áp, thân thiện, thông minh, sắc bén như host "
+            "phân tích kể chuyện; nhịp tự nhiên, nhấn rõ các con số, tuyệt đối giữ chất giọng Bắc chuẩn."
+        ),
+        "preview_file": "voice_preview_north_male.mp3",
+    },
+    "north_female": {
+        "id": "north_female",
+        "label": "Nữ Miền Bắc (Hà Nội)",
+        "desc": "Trong trẻo, rõ chữ, truyền cảm",
+        "voice_id": "voice_dmvvt0jlrneo",
+        "edge_voice": "vi-VN-HoaiMyNeural",
+        "speed": 1.06,
+        "style": (
+            "Giọng nữ miền Bắc Hà Nội trong trẻo, tự tin, gần gũi và lôi cuốn như biên tập viên "
+            "kể chuyện TikTok; nhịp gãy gọn, nhấn rõ số liệu, tuyệt đối giữ 100% chất giọng Bắc Hà Nội chuẩn."
+        ),
+        "preview_file": "voice_preview_north_female.mp3",
+    },
+}
+
+
+def get_voice_catalog() -> Dict[str, Dict[str, Any]]:
+    data = {k: dict(v) for k, v in DEFAULT_VOICES.items()}
+    if VOICES_CFG.exists():
+        try:
+            loaded = json.loads(VOICES_CFG.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    if isinstance(v, dict) and v.get("voice_id"):
+                        data[k] = {**data.get(k, {}), **v}
+        except Exception:
+            pass
+    return data
+
+
+THEME_CATALOG: Dict[str, Dict[str, Any]] = {
+    "amber_night": {
+        "id": "amber_night",
+        "label": "Vàng Đêm · Phân tích",
+        "hex": "#F5A623",
+        "bg_dark": (11, 16, 24),
+        "grid": (22, 34, 48),
+        "accent": (245, 166, 35),
+        "accent2": (34, 211, 238),
+        "alert": (239, 68, 68),
+    },
+    "cyan_radar": {
+        "id": "cyan_radar",
+        "label": "Xanh Radar · Công nghệ",
+        "hex": "#22D3EE",
+        "bg_dark": (7, 17, 30),
+        "grid": (18, 38, 58),
+        "accent": (34, 211, 238),
+        "accent2": (245, 166, 35),
+        "alert": (244, 63, 94),
+    },
+    "crimson_pulse": {
+        "id": "crimson_pulse",
+        "label": "Đỏ Tin Nóng · Cảnh báo",
+        "hex": "#F43F5E",
+        "bg_dark": (16, 11, 20),
+        "grid": (38, 22, 34),
+        "accent": (244, 63, 94),
+        "accent2": (250, 204, 21),
+        "alert": (239, 68, 68),
+    },
+}
+
+FRAME_STYLE_CATALOG: List[Dict[str, str]] = [
+    {"id": "tiktok_frame", "label": "Khung TikTok chuẩn", "desc": "Viền mảnh + thanh tiêu đề trên + phụ đề vùng an toàn"},
+    {"id": "minimal_clean", "label": "Tối giản (không viền)", "desc": "Bỏ khung viền & thanh trên, chỉ giữ tiến độ + phụ đề"},
+]
+
+
+def _get_theme(episode: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    tid = (episode or {}).get("theme_id") or "amber_night"
+    return THEME_CATALOG.get(tid, THEME_CATALOG["amber_night"])
 STORAGE_ROOT = Path("/tmp/aivideo_storage")
 
 LOCATION_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -95,37 +182,41 @@ TEMPLATE_CATALOG: List[Dict[str, str]] = [
 
 STARTER_PROMPTS: List[Dict[str, Any]] = [
     {
-        "title": "Giảm phát Trung Quốc & Con dao hai lưỡi với Việt Nam",
-        "location": "shanghai_lujiazui",
-        "broll_query": "container ship cargo port factory industry",
-        "topic": (
-            "Cuối 2026, kinh tế Trung Quốc đối mặt khủng hoảng bất động sản và giảm phát kéo dài, "
-            "khiến các nhà máy dư thừa công suất đẩy mạnh xả hàng giá rẻ toàn cầu. "
-            "Thương mại Việt Nam – Trung Quốc 2026 vượt mốc 350 tỷ USD, riêng 10 tháng VN nhập hơn 210 tỷ USD linh kiện và nguyên liệu. "
-            "Nghịch lý: Nhà máy lắp ráp VN hưởng nguyên liệu rẻ để xuất khẩu sang Mỹ/EU, nhưng doanh nghiệp nội địa bị ép biên lợi nhuận "
-            "và đối mặt rủi ro bị phương Tây điều tra xuất xứ hàng trung chuyển. Rút ra 3 bài học sinh tồn cho chủ shop & người đi làm năm 2027."
-        ),
-    },
-    {
-        "title": "Cú sốc tài sản cuối 2026: Vàng 191tr, Nhà 6–7 tỷ, Lương 11,2tr",
+        "title": "Kinh tế · Giá nhà 6–7 tỷ & Lương 11 triệu",
         "location": "hanoi_center",
         "broll_query": "hanoi city buildings traffic aerial",
+        "reference_url": "https://www.tiktok.com/@tinhbao.thitruong/video/7696851934577315088",
+        "theme_id": "amber_night",
         "topic": (
-            "Nghịch lý tháng 12/2026: Chung cư mở bán mới Hà Nội 102–128 tr/m², TP.HCM 112–120 tr/m² (căn 60m² giá 6–7 tỷ, "
-            "tương đương hơn 48 năm lương thành thị 11,2 tr/tháng không ăn tiêu; 41,3% Gen Z dưới 10 tr). "
-            "Trong khi đó chung cư thứ cấp Hà Nội đã giảm 8–13% về 83 tr/m² (Tây Nam giảm tới 26%), vàng SJC rơi từ đỉnh 191 triệu về 135,5 triệu (-29%), "
-            "USD ngân hàng lên 26.270 đồng và chứng chỉ tiền gửi trả 8,4–9,1%/năm. Rút ra 3 nguyên tắc giữ tiền 2027 và câu hỏi 2 phe vay mua hay thuê nhà."
+            "Phân tích nghịch lý giá nhà và thu nhập cuối năm: Chung cư mở bán mới Hà Nội 102–128 tr/m², "
+            "căn 60m² giá 6–7 tỷ trong khi lương trung bình người trẻ thành thị chỉ 11,2 tr/tháng. "
+            "Trong khi đó vàng SJC biến động mạnh, chứng chỉ tiền gửi 8,4–9,1%/năm. "
+            "Rút ra 3 nguyên tắc giữ tiền thông minh và đặt câu hỏi tranh luận cuối video: nên vay mua nhà hay thuê nhà đầu tư?"
         ),
     },
     {
-        "title": "Cuộc chiến cấm chip AI Mỹ – Trung & Bàn cờ bán dẫn Việt Nam",
+        "title": "Công nghệ · Cuộc chiến Chip AI Mỹ – Trung",
         "location": "hcmc_shtp",
         "broll_query": "microchip processor circuit board technology",
+        "reference_url": "",
+        "theme_id": "cyan_radar",
         "topic": (
-            "Mỹ siết cấm vận chip AI chặn Trung Quốc, nhưng Nvidia rớt thị phần tại TQ từ 95% xuống còn 34% (H1/2026, giao 678.000 chip, ghi giảm tồn kho 4,5 tỷ USD). "
-            "Huawei Ascend vọt lên 28% (572.000 chip) nhưng vẫn kẹt cổ chai ASML EUV 7 nanômét và thiếu HBM. "
-            "Mỹ soi các trung tâm dữ liệu cho thuê GPU tại Đông Nam Á. Trong khi đó bán dẫn VN vượt 21–23 tỷ USD (Intel >1 tỷ USD, Amkor 1,6 tỷ USD, FPT–Nvidia 200 triệu USD), "
-            "đối mặt 2 phép thử: minh bạch chuỗi cung ứng và khoảng trống 7.000 lên 50.000 kỹ sư đến 2030."
+            "Giải mã cuộc đua cấm vận chip AI Mỹ – Trung và cơ hội của Việt Nam: Nvidia bị siết xuất khẩu chip cao cấp, "
+            "Huawei tự làm chip Ascend nhưng kẹt công nghệ quang khắc EUV. "
+            "Các hãng bán dẫn dịch chuyển chuỗi cung ứng sang Đông Nam Á, ngành bán dẫn Việt Nam tăng tốc nhưng cần giải bài toán nhân lực kỹ sư. "
+            "Đặt câu hỏi: Việt Nam có bứt phá thành trung tâm chip mới trong 5 năm tới không?"
+        ),
+    },
+    {
+        "title": "Kinh doanh · Làn sóng xả hàng giá rẻ & Chủ shop VN",
+        "location": "shanghai_lujiazui",
+        "broll_query": "container ship cargo port factory industry",
+        "reference_url": "",
+        "theme_id": "crimson_pulse",
+        "topic": (
+            "Vì sao hàng giá siêu rẻ tràn ngập sàn thương mại điện tử và các shop bán lẻ truyền thống lao đao? "
+            "Phân tích dư thừa công suất nhà máy, cuộc chiến giá hủy diệt biên lợi nhuận, và 3 hướng đi sống sót cho người kinh doanh nhỏ: "
+            "bán ngách giải quyết nỗi đau thật, xây thương hiệu cá nhân và tối ưu trải nghiệm hậu mãi."
         ),
     },
 ]
@@ -249,18 +340,23 @@ def make_tilted_tag(text: str, bg: Tuple[int, int, int], fg: Tuple[int, int, int
     return card.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
 
 
-def build_midnight_radar_canvas() -> Image.Image:
-    im = Image.new("RGB", (W, H), C_BG_DARK)
+def build_midnight_radar_canvas(theme: Optional[Dict[str, Any]] = None) -> Image.Image:
+    th = theme or THEME_CATALOG["amber_night"]
+    bg_dark = th["bg_dark"]
+    grid_col = th["grid"]
+    acc = th["accent"]
+    acc2 = th["accent2"]
+    im = Image.new("RGB", (W, H), bg_dark)
     d = ImageDraw.Draw(im)
     for x in range(0, W, 60):
-        d.line([(x, 0), (x, H)], fill=C_GRID, width=1)
+        d.line([(x, 0), (x, H)], fill=grid_col, width=1)
     for y in range(0, H, 60):
-        d.line([(0, y), (W, y)], fill=C_GRID, width=1)
+        d.line([(0, y), (W, y)], fill=grid_col, width=1)
     # Soft ambient top & center spotlight
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     dg = ImageDraw.Draw(glow)
-    dg.ellipse((140, 120, 940, 920), fill=(34, 211, 238, 16))
-    dg.ellipse((160, 720, 920, 1480), fill=(245, 166, 35, 14))
+    dg.ellipse((140, 120, 940, 920), fill=(acc2[0], acc2[1], acc2[2], 18))
+    dg.ellipse((160, 720, 920, 1480), fill=(acc[0], acc[1], acc[2], 16))
     glow = glow.filter(ImageFilter.GaussianBlur(80))
     im.paste(glow, (0, 0), glow)
     return im
@@ -357,14 +453,22 @@ def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 15, ma
     return frames
 
 
-def _synth_voice_block(text: str, out_wav: Path, voice_id: str, speed: float = 1.07) -> None:
-    """Synthesize one <=30s block with locked Hanoi voice_sfvz876qgbj2, with clean automatic fallbacks."""
+def _synth_voice_block(
+    text: str,
+    out_wav: Path,
+    voice_id: Optional[str] = None,
+    speed: Optional[float] = None,
+    voice_key: str = "north_male",
+) -> None:
+    """Synthesize one <=30s block with locked Northern Hanoi Male or Female voice, with clean fallbacks."""
     raw_audio = out_wav.with_suffix(".raw")
     gk = settings.GEMINI_API_KEY
-    style = (
-        "Giọng nam miền Bắc Hà Nội ấm áp, thân thiện, thông minh, sắc bén như chuyên gia "
-        "kinh tế kể chuyện cuối năm; nhịp tự nhiên, nhấn rõ các con số, không đọc đều đều máy móc."
-    )
+    catalog = get_voice_catalog()
+    vcfg = catalog.get(voice_key, catalog["north_male"])
+    resolved_voice_id = voice_id or vcfg["voice_id"]
+    resolved_speed = speed if speed is not None else float(vcfg.get("speed", 1.07))
+    style = vcfg["style"]
+    edge_voice = vcfg.get("edge_voice", "vi-VN-NamMinhNeural")
     ok = False
     if gk:
         for model in ("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"):
@@ -379,7 +483,7 @@ def _synth_voice_block(text: str, out_wav: Path, voice_id: str, speed: float = 1
                     }],
                 }],
                 "response_format": {"type": "audio", "mime_type": "audio/wav"},
-                "generation_config": {"speech_config": [{"voice": voice_id}]},
+                "generation_config": {"speech_config": [{"voice": resolved_voice_id}]},
             }
             for attempt in range(2):
                 try:
@@ -409,12 +513,12 @@ def _synth_voice_block(text: str, out_wav: Path, voice_id: str, speed: float = 1
                 break
 
     if not ok:
-        # Clean automatic fallback 1: Edge TTS Northern Vietnamese Male
+        # Clean automatic fallback 1: Edge TTS Northern Vietnamese (Male/Female matched)
         try:
             import edge_tts
 
             async def _run_edge():
-                comm = edge_tts.Communicate(text, voice="vi-VN-NamMinhNeural", rate="+6%")
+                comm = edge_tts.Communicate(text, voice=edge_voice, rate="+6%")
                 await comm.save(str(raw_audio))
 
             asyncio.run(_run_edge())
@@ -431,7 +535,7 @@ def _synth_voice_block(text: str, out_wav: Path, voice_id: str, speed: float = 1
         "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-45dB:"
         "stop_periods=-1:stop_duration=0.34:stop_threshold=-44dB,"
         "areverse,silenceremove=start_periods=1:start_silence=0.04:start_threshold=-45dB,areverse,"
-        f"atempo={speed:.3f},"
+        f"atempo={resolved_speed:.3f},"
         "highpass=f=90,equalizer=f=260:width_type=o:width=1.2:g=-1.5,"
         "equalizer=f=3200:width_type=o:width=1.4:g=2.0,treble=g=1.2:f=7000,"
         "acompressor=threshold=-17dB:ratio=2.0:attack=10:release=120:makeup=1.5dB"
@@ -639,35 +743,46 @@ def _load_fonts() -> Dict[str, ImageFont.FreeTypeFont]:
 
 def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path) -> Path:
     fonts = _load_fonts()
-    bg = build_midnight_radar_canvas()
+    th = _get_theme(episode)
+    acc = th["accent"]
+    acc2 = th["accent2"]
+    frame_style = episode.get("frame_style") or "tiktok_frame"
+    bg = build_midnight_radar_canvas(th)
     d = ImageDraw.Draw(bg, "RGBA")
 
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     dg = ImageDraw.Draw(glow)
-    dg.ellipse((130, 620, 950, 1440), fill=(34, 211, 238, 34))
-    dg.ellipse((220, 740, 860, 1340), fill=(245, 166, 35, 36))
+    dg.ellipse((130, 620, 950, 1440), fill=(acc2[0], acc2[1], acc2[2], 34))
+    dg.ellipse((220, 740, 860, 1340), fill=(acc[0], acc[1], acc[2], 36))
     glow = glow.filter(ImageFilter.GaussianBlur(70))
     bg.paste(glow, (0, 0), glow)
 
-    cov = episode.get("cover") or {}
-    brand = _sanitize_text(episode.get("brand_name") or "HỒ SƠ VĨ MÔ").upper()
-    ep_tag = _sanitize_text(episode.get("episode_code") or "TẬP 01").upper()
-    draw_rounded(d, (235, 295, 845, 362), 16, C_AMBER + (255,))
-    draw_c_text(d, 540, 309, f"{brand} · {ep_tag}", fonts["k32"], C_BG_DEEP)
+    if frame_style == "tiktok_frame":
+        draw_rounded(d, (28, 72, W - 28, H - 110), 34, (0, 0, 0, 0), outline=(acc[0], acc[1], acc[2], 95), width=3)
 
-    line1 = _sanitize_text(cov.get("line1") or episode.get("title", "HỒ SƠ VĨ MÔ")[:22]).upper()
-    line2 = _sanitize_text(cov.get("line2") or "SỐ LIỆU THỰC 2026").upper()
-    red_bar = _sanitize_text(cov.get("red_bar") or "LUẬT CHƠI 2027 ĐANG ĐỔI GÌ?").upper()
-    ticker = _sanitize_text(cov.get("bottom_ticker") or "PHÂN TÍCH VĨ MÔ · SỐ LIỆU KIỂM CHỨNG").upper()
+    cov = episode.get("cover") or {}
+    brand = _sanitize_text(episode.get("brand_name") or "").upper()
+    ep_tag = _sanitize_text(episode.get("episode_code") or "").upper()
+    pill_txt = " · ".join(x for x in (brand, ep_tag) if x)
+    if pill_txt:
+        pw = int(min(740, max(360, d.textlength(pill_txt, font=fonts["k32"]) + 88)))
+        draw_rounded(d, (540 - pw // 2, 295, 540 + pw // 2, 362), 16, acc + (255,))
+        draw_c_text(d, 540, 309, pill_txt[:34], fonts["k32"], C_BG_DEEP)
+
+    line1 = _sanitize_text(cov.get("line1") or episode.get("title", "PHÂN TÍCH CHUYÊN SÂU")[:22]).upper()
+    line2 = _sanitize_text(cov.get("line2") or "GÓC NHÌN & SỐ LIỆU THỰC").upper()
+    red_bar = _sanitize_text(cov.get("red_bar") or "ĐIỀU GÌ ĐANG THỰC SỰ DIỄN RA?").upper()
+    ticker = _sanitize_text(cov.get("bottom_ticker") or "DỮ LIỆU RÕ RÀNG · GÓC NHÌN ĐA CHIỀU").upper()
 
     f1 = fonts["k64"] if d.textlength(line1, font=fonts["k64"]) <= 940 else fonts["k52"]
     f2 = fonts["k52"] if d.textlength(line2, font=fonts["k52"]) <= 940 else fonts["k40"]
     fr = fonts["k36"] if d.textlength(red_bar, font=fonts["k36"]) <= 820 else fonts["k30"]
-    draw_c_text(d, 540, 398, line1, f1, C_AMBER)
-    draw_c_text(d, 540, 482, line2, f2, C_WHITE)
+    draw_c_text(d, 540, 398 if pill_txt else 348, line1, f1, acc)
+    draw_c_text(d, 540, 482 if pill_txt else 434, line2, f2, C_WHITE)
 
-    draw_rounded(d, (96, 566, 984, 646), 16, (220, 38, 38, 245))
-    draw_c_text(d, 540, 586, red_bar, fr, C_WHITE)
+    ry = 566 if pill_txt else 522
+    draw_rounded(d, (96, ry, 984, ry + 80), 16, (220, 38, 38, 245))
+    draw_c_text(d, 540, ry + 20, red_bar, fr, C_WHITE)
 
     p_ids = cov.get("props") or ["condo", "gold", "compass"]
     while len(p_ids) < 3:
@@ -679,7 +794,7 @@ def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path) -> Path:
     paste_centered(bg, p_right, 795, 1045, scale=0.82)
     paste_centered(bg, p_mid, 540, 1200, scale=0.72)
 
-    draw_rounded(d, (88, 1425, 992, 1515), 20, (14, 21, 34, 244), outline=C_CYAN, width=3)
+    draw_rounded(d, (88, 1425, 992, 1515), 20, (14, 21, 34, 244), outline=acc2, width=3)
     ft = fonts["k30"] if d.textlength(ticker, font=fonts["k30"]) <= 860 else fonts["b24"]
     draw_c_text(d, 540, 1450, ticker, ft, C_WHITE)
 
@@ -688,21 +803,44 @@ def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path) -> Path:
     return out_jpg
 
 
-def _draw_broadcast_chrome(frame: Image.Image, brand: str, kicker: str, source: str, idx: int, total_scenes: int, gt: float, total_dur: float, fonts: Dict[str, Any]) -> None:
+def _draw_broadcast_chrome(
+    frame: Image.Image,
+    brand: str,
+    kicker: str,
+    source: str,
+    idx: int,
+    total_scenes: int,
+    gt: float,
+    total_dur: float,
+    fonts: Dict[str, Any],
+    theme: Optional[Dict[str, Any]] = None,
+    frame_style: str = "tiktok_frame",
+) -> None:
+    th = theme or THEME_CATALOG["amber_night"]
+    acc = th["accent"]
+    acc2 = th["accent2"]
     d = ImageDraw.Draw(frame, "RGBA")
+
+    if frame_style == "tiktok_frame":
+        draw_rounded(d, (24, 72, W - 24, H - 108), 32, (0, 0, 0, 0), outline=(acc[0], acc[1], acc[2], 82), width=3)
+
     prog = max(0.0, min(1.0, gt / max(0.1, total_dur)))
     d.rectangle((56, 102, 1024, 106), fill=(32, 42, 60, 180))
-    d.rectangle((56, 102, 56 + int(968 * prog), 106), fill=C_AMBER)
+    d.rectangle((56, 102, 56 + int(968 * prog), 106), fill=acc)
 
-    draw_rounded(d, (56, 114, 1024, 174), 14, (12, 18, 29, 218), outline=(245, 166, 35, 115), width=2)
-    pulse = 0.65 + 0.35 * math.sin(gt * 5.2)
-    d.ellipse((78, 136, 94, 152), fill=(245, 166, 35, int(255 * pulse)))
-    b_txt = _sanitize_text(brand).upper()[:18]
-    d.text((108, 130), b_txt, font=fonts["b24"], fill=C_AMBER)
-    sep_x = int(124 + d.textlength(b_txt, font=fonts["b24"]))
-    d.line([(sep_x, 128), (sep_x, 160)], fill=(70, 86, 112, 180), width=2)
-    d.text((sep_x + 16, 131), _sanitize_text(kicker).upper()[:30], font=fonts["b22"], fill=C_WHITE)
-    d.text((925, 131), f"{idx:02d}/{total_scenes:02d}", font=fonts["b22"], fill=C_CYAN)
+    if frame_style == "tiktok_frame":
+        draw_rounded(d, (56, 114, 1024, 174), 14, (12, 18, 29, 218), outline=(acc[0], acc[1], acc[2], 120), width=2)
+        pulse = 0.65 + 0.35 * math.sin(gt * 5.2)
+        d.ellipse((78, 136, 94, 152), fill=(acc[0], acc[1], acc[2], int(255 * pulse)))
+        b_txt = _sanitize_text(brand).upper()[:18]
+        if b_txt:
+            d.text((108, 130), b_txt, font=fonts["b24"], fill=acc)
+            sep_x = int(124 + d.textlength(b_txt, font=fonts["b24"]))
+            d.line([(sep_x, 128), (sep_x, 160)], fill=(70, 86, 112, 180), width=2)
+            d.text((sep_x + 16, 131), _sanitize_text(kicker).upper()[:30], font=fonts["b22"], fill=C_WHITE)
+        else:
+            d.text((108, 131), _sanitize_text(kicker).upper()[:42], font=fonts["b24"], fill=C_WHITE)
+        d.text((925, 131), f"{idx:02d}/{total_scenes:02d}", font=fonts["b22"], fill=acc2)
 
     if source:
         src_txt = f"NGUỒN: {_sanitize_text(source)[:56]}"
@@ -712,7 +850,13 @@ def _draw_broadcast_chrome(frame: Image.Image, brand: str, kicker: str, source: 
         d.text((sx0 + 17, 1423), src_txt, font=fonts["b22"], fill=(196, 210, 232))
 
 
-def _draw_safe_subtitle(frame: Image.Image, chunks: List[Dict[str, Any]], gt: float, f_sub: ImageFont.FreeTypeFont) -> None:
+def _draw_safe_subtitle(
+    frame: Image.Image,
+    chunks: List[Dict[str, Any]],
+    gt: float,
+    f_sub: ImageFont.FreeTypeFont,
+    accent: Tuple[int, int, int] = C_AMBER,
+) -> None:
     active = None
     for ch in chunks:
         if ch["start"] <= gt <= ch["end"]:
@@ -731,7 +875,7 @@ def _draw_safe_subtitle(frame: Image.Image, chunks: List[Dict[str, Any]], gt: fl
     box_w = int(min(840, max_lw + 48))
     cx = 505
     bx0, by0 = cx - box_w // 2, 1525 - box_h // 2
-    draw_rounded(d, (bx0, by0, bx0 + box_w, by0 + box_h), 18, (10, 15, 24, 222), outline=(245, 166, 35, 100), width=2)
+    draw_rounded(d, (bx0, by0, bx0 + box_w, by0 + box_h), 18, (10, 15, 24, 222), outline=(accent[0], accent[1], accent[2], 115), width=2)
     for li, ln in enumerate(lines):
         lw = sum(d.textlength(w["text"], font=f_sub) for w in ln) + space_w * max(0, len(ln) - 1)
         x = cx - lw / 2.0
@@ -740,10 +884,10 @@ def _draw_safe_subtitle(frame: Image.Image, chunks: List[Dict[str, Any]], gt: fl
             wt = _sanitize_text(w["text"])
             is_now = w["start"] - 0.04 <= gt <= w["end"] + 0.08
             is_past = gt > w["end"] + 0.08
-            col = C_AMBER if is_now else (C_WHITE if is_past else (210, 218, 232))
+            col = accent if is_now else (C_WHITE if is_past else (210, 218, 232))
             if is_now:
                 ww = d.textlength(wt, font=f_sub)
-                draw_rounded(d, (int(x - 6), int(y - 3), int(x + ww + 6), int(y + 44)), 8, (245, 166, 35, 36))
+                draw_rounded(d, (int(x - 6), int(y - 3), int(x + ww + 6), int(y + 44)), 8, (accent[0], accent[1], accent[2], 40))
             d.text((x + 2, y + 2), wt, font=f_sub, fill=(0, 0, 0, 180))
             d.text((x, y), wt, font=f_sub, fill=col)
             x += d.textlength(wt, font=f_sub) + space_w
@@ -1099,7 +1243,7 @@ def render_single_scene_frame(
             d.text((rx + 24, 664 + li * 36), ln, font=fonts["b24"], fill=(195, 210, 230))
     draw_rounded(d, (96, 1215, 984, 1345), 22, C_AMBER + (245,))
     draw_c_text(d, 540, 1236, "BÌNH LUẬN LỰA CHỌN CỦA BẠN BÊN DƯỚI", fonts["k30"], C_BG_DEEP)
-    draw_c_text(d, 540, 1282, note[:46] or "FOLLOW HỒ SƠ VĨ MÔ · ĐỌC DÒNG TIỀN", fonts["b24"], (26, 36, 52))
+    draw_c_text(d, 540, 1282, note[:46] or "FOLLOW KÊNH ĐỂ XEM PHẦN TIẾP THEO", fonts["b24"], (26, 36, 52))
     return fr
 
 
@@ -1129,15 +1273,12 @@ def render_hosovimo_episode(
     sat_img = Image.open(sat_jpg).convert("RGB")
     broll_frames = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=15, max_sec=8.0)
 
-    prog(22, "Thu 3 khối giọng nam Hà Nội (voice_sfvz876qgbj2) & đồng bộ phụ đề từng chữ...")
+    voice_key = episode.get("voice_key") or "north_male"
+    v_catalog = get_voice_catalog()
+    v_meta = v_catalog.get(voice_key, v_catalog["north_male"])
+    prog(22, f"Thu 3 khối giọng {v_meta['label']} & đồng bộ phụ đề từng chữ...")
     scenes = episode.get("scenes") or []
     assert len(scenes) >= 3, "Cần tối thiểu 3 cảnh để dựng video."
-    voice_id = "voice_sfvz876qgbj2"
-    if VOICE_CFG.exists():
-        try:
-            voice_id = json.loads(VOICE_CFG.read_text(encoding="utf-8")).get("voice_id", voice_id)
-        except Exception:
-            pass
 
     # Group scenes evenly into 3 short voice blocks (prevents accent drift & timestamp compression!)
     n_sc = len(scenes)
@@ -1156,7 +1297,7 @@ def render_hosovimo_episode(
             continue
         grp_text = " ".join(str(s.get("narration", "")).strip() for s in grp)
         bw = work_dir / f"vo_blk_{gi}.wav"
-        _synth_voice_block(grp_text, bw, voice_id=voice_id)
+        _synth_voice_block(grp_text, bw, voice_key=voice_key)
         with wave.open(str(bw), "rb") as wf:
             arr = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
         bdur = len(arr) / SR
@@ -1205,9 +1346,11 @@ def render_hosovimo_episode(
 
     prog(50, f"Đang dựng {int(total_dur * fps)} khung hình 1080×1920 @ {fps} FPS...")
     fonts = _load_fonts()
-    base_canvas = build_midnight_radar_canvas()
+    theme = _get_theme(episode)
+    frame_style = episode.get("frame_style") or "tiktok_frame"
+    base_canvas = build_midnight_radar_canvas(theme)
     props_cache = {p["id"]: load_sticker_prop(p["id"], 500) for p in PROP_CATALOG}
-    brand = episode.get("brand_name") or "HỒ SƠ VĨ MÔ"
+    brand = episode.get("brand_name") or ""
     total_frames = int(round(total_dur * fps))
     ff_threads = os.getenv("FFMPEG_THREADS", "1")
 
@@ -1243,8 +1386,8 @@ def render_hosovimo_episode(
             tp = lt / trans_dur
             fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
 
-        _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts)
-        _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"])
+        _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts, theme=theme, frame_style=frame_style)
+        _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"], accent=theme["accent"])
         proc.stdin.write(fr.convert("RGB").tobytes())
 
         pct = 50 + int(47 * (fi / max(1, total_frames)))
@@ -1271,65 +1414,10 @@ def render_hosovimo_episode(
     )
 
 
-def generate_hosovimo_script(topic: str, brand_name: str = "HỒ SƠ VĨ MÔ", episode_code: str = "TẬP 04", location_preset: str = "hanoi_center") -> Dict[str, Any]:
-    """Use Gemini to generate a razor-sharp 9-scene HỒ SƠ VĨ MÔ episode JSON ready for immediate editing & render."""
+def _call_gemini_json(prompt: str, temperature: float = 0.45, timeout: int = 60) -> Dict[str, Any]:
     gk = settings.GEMINI_API_KEY
     if not gk:
         raise RuntimeError("Thiếu GEMINI_API_KEY trên server.")
-
-    prop_ids = [p["id"] for p in PROP_CATALOG]
-    tpl_ids = [t["id"] for t in TEMPLATE_CATALOG]
-
-    prompt = f"""Bạn là Tổng Biên Tập kênh TikTok phân tích vĩ mô & tài chính hàng đầu Việt Nam "{brand_name}" (phong cách sắc bén kiểu @tinhbao.thitruong, số liệu chuẩn, không sáo rỗng).
-
-NHIỆM VỤ: Từ chủ đề và dữ liệu người dùng cung cấp dưới đây, hãy viết kịch bản HOÀN CHỈNH gồm ĐÚNG 9 CẢNH (tổng 310–355 từ tiếng Việt, ~78–85 giây đọc) trả về DUY NHẤT JSON hợp lệ (không bọc ```json).
-
-CHỦ ĐỀ & DỮ LIỆU NGƯỜI DÙNG ĐƯA:
-{topic}
-
-QUY TẮC BẮT BUỘC:
-- KHÔNG tự bịa số liệu ảo; tận dụng sắc bén các số liệu người dùng đưa và kiến thức vĩ mô chuẩn xác.
-- Cảnh 1 (template: "satellite_broll"): Đi thẳng vào nghịch lý/cú sốc ngay câu đầu tiên. TUYỆT ĐỐI KHÔNG nhắc đến "từ vệ tinh", "từ trên cao", "nhìn vào màn hình".
-- Đảo đều các template trong danh sách {tpl_ids}: Cảnh 1 dùng "satellite_broll", Cảnh 9 dùng "crossroads_cta", Cảnh 2–8 dùng đa dạng (dossier_card, bar_comparison, trend_crash_chart, donut_metrics, balance_scale, two_cards, stress_meter) — KHÔNG để 2 cảnh liên tiếp trùng template.
-- KHÔNG dùng ký tự mũi tên "→" hay emoji trong chữ hiển thị (viết "95% CÒN 34%" hoặc "8-13%").
-- Lời đọc ("narration") viết rõ số để giọng đọc tiếng Việt phát âm tự nhiên (ví dụ "191 triệu", "26 nghìn 270 đồng", "8,4 đến 9,1 phần trăm"), mỗi cảnh 30–42 từ.
-- Chọn "prop" và "prop2" chỉ từ danh sách: {prop_ids}.
-
-SCHEMA JSON CHÍNH XÁC:
-{{
-  "title": "Tiêu đề ngắn gọn sắc bén của tập",
-  "broll_query": "3-5 English keywords for Pixabay 1080p B-roll matching topic",
-  "tiktok_caption": "Caption TikTok ngắn cuốn + 5 hashtag",
-  "pinned_comment": "Câu hỏi tranh luận 2 phe để ghim đầu bình luận",
-  "cover": {{
-    "line1": "DÒNG VÀNG CHÍNH (TỐI ĐA 4 TỪ)",
-    "line2": "DÒNG TRẮNG PHỤ CÓ SỐ LIỆU (TỐI ĐA 6 TỪ)",
-    "red_bar": "THANH ĐỎ HOOK CÂU HỎI (TỐI ĐA 7 TỪ)",
-    "bottom_ticker": "3 CON SỐ NỔI BẬT NGĂN CÁCH BẰNG DẤU CHẤM",
-    "props": ["prop_id_1", "prop_id_2", "prop_id_3"]
-  }},
-  "scenes": [
-    {{
-      "id": 1,
-      "template": "satellite_broll",
-      "kicker": "NHÃN NGẮN 2-4 TỪ",
-      "headline1": "TIÊU ĐỀ DÒNG 1 (TỐI ĐA 5 TỪ)",
-      "headline2": "TIÊU ĐỀ DÒNG 2 (TỐI ĐA 5 TỪ)",
-      "hero_stat": "CON SỐ CHÍNH NỔI BẬT",
-      "callout": "Câu chốt ngắn 1 dòng (tối đa 10 từ)",
-      "source": "Nguồn số liệu ngắn gọn",
-      "prop": "prop_id",
-      "prop2": "prop_id_2",
-      "items": [
-        {{"label": "Nhãn 1", "value": "Số 1", "sub": "Mô tả ngắn", "weight": 0.85}},
-        {{"label": "Nhãn 2", "value": "Số 2", "sub": "Mô tả ngắn", "weight": 0.60}},
-        {{"label": "Nhãn 3", "value": "Số 3", "sub": "Mô tả ngắn", "weight": 0.40}}
-      ],
-      "narration": "Lời đọc tiếng Việt tự nhiên cho cảnh này (30-42 từ)."
-    }}
-  ]
-}}"""
-
     model_candidates = [settings.GEMINI_MODEL or "gemini-2.5-flash", "gemini-2.5-flash", "gemini-2.0-flash"]
     seen = set()
     last_err = None
@@ -1340,22 +1428,230 @@ SCHEMA JSON CHÍNH XÁC:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={gk}"
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.45, "responseMimeType": "application/json"},
+            "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
         }
         try:
             req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
-            parsed = json.loads(txt)
-            if isinstance(parsed.get("scenes"), list) and len(parsed["scenes"]) >= 3:
-                parsed["brand_name"] = brand_name
-                parsed["episode_code"] = episode_code
-                parsed["location_preset"] = location_preset
-                parsed["topic"] = topic
-                return parsed
+            return json.loads(txt)
         except Exception as exc:
             last_err = exc
-            logger.warning("Gemini script gen (%s) failed: %s", m, exc)
-    raise RuntimeError(f"Không thể tạo kịch bản từ Gemini: {last_err}")
+            logger.warning("Gemini JSON call (%s) failed: %s", m, exc)
+    raise RuntimeError(f"Không thể gọi Gemini: {last_err}")
+
+
+def analyze_reference_url(url: str) -> Dict[str, Any]:
+    """Extract metadata & broadcast style DNA from a TikTok / YouTube / Reels / web sample link."""
+    clean_url = (url or "").strip()
+    if not clean_url:
+        raise ValueError("Chưa nhập link video mẫu.")
+    if not re.match(r"^https?://", clean_url, flags=re.I):
+        clean_url = "https://" + clean_url
+
+    parsed_u = urllib.parse.urlsplit(clean_url)
+    host = (parsed_u.netloc or "").lower()
+    platform = "tiktok" if "tiktok" in host else ("youtube" if ("youtu.be" in host or "youtube" in host) else ("instagram" if "instagram" in host else "web"))
+    handle_m = re.search(r"/@([A-Za-z0-9._-]+)", parsed_u.path)
+    author = f"@{handle_m.group(1)}" if handle_m else ""
+    title = ""
+    description = ""
+    thumb_url = ""
+    fetched = False
+    ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    # Tier 1: Lightweight official oEmbed (works well on TikTok & YouTube even from cloud IPs)
+    oembed_url = None
+    if platform == "tiktok":
+        oembed_url = f"https://www.tiktok.com/oembed?url={urllib.parse.quote(clean_url, safe='')}"
+    elif platform == "youtube":
+        oembed_url = f"https://www.youtube.com/oembed?url={urllib.parse.quote(clean_url, safe='')}&format=json"
+
+    if oembed_url:
+        try:
+            req = urllib.request.Request(oembed_url, headers={"User-Agent": ua, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                oe = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            title = (oe.get("title") or "").strip()
+            author = (oe.get("author_unique_id") and f"@{oe['author_unique_id']}") or oe.get("author_name") or author
+            thumb_url = (oe.get("thumbnail_url") or "").strip()
+            if title or author:
+                fetched = True
+        except Exception as exc:
+            logger.info("oEmbed lookup skipped (%s): %s", platform, exc)
+
+    # Tier 2: Lightweight HTML og:title / og:description fallback (max 128 KB)
+    if not title:
+        try:
+            req = urllib.request.Request(clean_url, headers={"User-Agent": ua, "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                html = resp.read(131072).decode("utf-8", errors="ignore")
+            m_t = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', html, re.I) or re.search(r"<title[^>]*>([^<]+)</title>", html, re.I)
+            m_d = re.search(r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)', html, re.I)
+            m_i = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html, re.I)
+            if m_t:
+                title = m_t.group(1).strip()
+                fetched = True
+            if m_d:
+                description = m_d.group(1).strip()
+            if m_i and not thumb_url:
+                thumb_url = m_i.group(1).strip()
+        except Exception as exc:
+            logger.info("HTML meta scrape skipped: %s", exc)
+
+    fallback_dna = {
+        "summary": (
+            f"Học phong cách dựng video ngắn chuyên nghiệp từ {author or platform.upper()}: "
+            "mở đầu bằng cú sốc/nghịch lý 2 giây đầu, cắt cảnh nhanh 9 nhịp kèm đồ họa số liệu nổi bật và câu hỏi chốt kích bình luận."
+        ),
+        "hook_style": "Mở thẳng vào con số gây sốc hoặc câu hỏi đánh trúng tâm lý ngay giây đầu tiên",
+        "pacing": "Nhanh, gãy gọn 9 cảnh (~75–85 giây), mỗi cảnh 1 ý đắt giá kèm số liệu/đồ họa minh họa",
+        "tone": "Sắc bén, gãy gọn, tự nhiên như người kể chuyện chia sẻ góc nhìn thật",
+        "recommended_theme": "amber_night",
+        "recommended_voice": "north_male",
+        "suggested_broll_query": "city skyline aerial finance technology",
+    }
+    style_dna = dict(fallback_dna)
+    if settings.GEMINI_API_KEY:
+        try:
+            ref_prompt = f"""Bạn là chuyên gia phân tích format video ngắn TikTok/Shorts/Reels.
+Phân tích video mẫu sau để rút ra CÔNG THỨC PHONG CÁCH (Style DNA) áp dụng cho video mới của người dùng (trả về JSON thuần, tiếng Việt ngắn gọn):
+- Nền tảng: {platform}
+- Kênh/Tác giả: {author or "không rõ"}
+- Link: {clean_url}
+- Tiêu đề/Caption đọc được: {title or "(nền tảng ẩn tiêu đề)"}
+- Mô tả đọc được: {description or "(không có)"}
+
+Trả về JSON đúng schema:
+{{
+  "summary": "Tóm tắt 1-2 câu ngắn gọn phong cách học được từ video mẫu",
+  "hook_style": "Cách mở đầu 3 giây đầu",
+  "pacing": "Nhịp cắt cảnh & độ dài câu",
+  "tone": "Tông giọng kể chuyện",
+  "recommended_theme": "amber_night hoặc cyan_radar hoặc crimson_pulse",
+  "recommended_voice": "north_male hoặc north_female",
+  "suggested_broll_query": "3-5 English keywords for Pixabay 1080p B-roll"
+}}"""
+            ai_dna = _call_gemini_json(ref_prompt, temperature=0.35, timeout=30)
+            if isinstance(ai_dna, dict) and ai_dna.get("summary"):
+                if ai_dna.get("recommended_theme") not in THEME_CATALOG:
+                    ai_dna["recommended_theme"] = "amber_night"
+                if ai_dna.get("recommended_voice") not in ("north_male", "north_female"):
+                    ai_dna["recommended_voice"] = "north_male"
+                style_dna.update(ai_dna)
+        except Exception as exc:
+            logger.warning("Gemini reference analysis fallback: %s", exc)
+
+    return {
+        "url": clean_url,
+        "platform": platform,
+        "author": author,
+        "title": title,
+        "description": description,
+        "thumbnail_url": thumb_url,
+        "fetched": fetched,
+        "style_dna": style_dna,
+    }
+
+
+def generate_hosovimo_script(
+    topic: str,
+    brand_name: str = "",
+    episode_code: str = "",
+    location_preset: str = "hanoi_center",
+    reference_url: str = "",
+    reference_style: Optional[Dict[str, Any]] = None,
+    voice_key: str = "north_male",
+    theme_id: str = "amber_night",
+    frame_style: str = "tiktok_frame",
+) -> Dict[str, Any]:
+    """Generate a sharp 9-scene broadcast documentary video script from any prompt + optional reference video URL."""
+    prop_ids = [p["id"] for p in PROP_CATALOG]
+    tpl_ids = [t["id"] for t in TEMPLATE_CATALOG]
+
+    ref_info = reference_style
+    if reference_url and not ref_info:
+        try:
+            ref_info = analyze_reference_url(reference_url)
+        except Exception:
+            ref_info = None
+
+    ref_block = ""
+    if ref_info:
+        dna = ref_info.get("style_dna") or ref_info
+        ref_block = (
+            "\nPHONG CÁCH HỌC TỪ VIDEO MẪU NGƯỜI DÙNG GỬI (HÃY ÁP DỤNG NHỊP KỂ & CẤU TRÚC NÀY):\n"
+            f"- Video mẫu: {ref_info.get('author') or ''} {ref_info.get('title') or ref_info.get('url') or ''}\n"
+            f"- Tóm tắt style: {dna.get('summary', '')}\n"
+            f"- Cách mở hook: {dna.get('hook_style', '')}\n"
+            f"- Nhịp cắt & giọng kể: {dna.get('pacing', '')} | {dna.get('tone', '')}\n"
+        )
+
+    channel_line = f'cho kênh "{brand_name}"' if brand_name.strip() else "đa năng (KHÔNG tự bịa tên kênh cố định)"
+    voice_note = "giọng nữ miền Bắc truyền cảm, gãy gọn" if voice_key == "north_female" else "giọng nam miền Bắc ấm áp, sắc bén"
+
+    prompt = f"""Bạn là biên kịch & đạo diễn video ngắn TikTok/Shorts/Reels chuyên nghiệp {channel_line}, chuyên dựng dạng đồ họa dữ liệu & kể chuyện cuốn hút (nhịp sắc bén, hiện đại, rõ số liệu, không sáo rỗng).
+{ref_block}
+NHIỆM VỤ: Từ ý tưởng/prompt của người dùng dưới đây, viết kịch bản HOÀN CHỈNH gồm ĐÚNG 9 CẢNH (tổng 300–355 từ tiếng Việt, ~75–85 giây đọc bằng {voice_note}) trả về DUY NHẤT JSON hợp lệ (không bọc ```json).
+
+Ý TƯỞNG / PROMPT NGƯỜI DÙNG NHẬP:
+{topic}
+
+QUY TẮC BẮT BUỘC:
+- Bám sát 100% chủ đề và số liệu người dùng đưa; tuyệt đối KHÔNG tự bịa số liệu ảo và KHÔNG nhắc tới tên kênh nào khác ngoài tên người dùng nhập (nếu người dùng không nhập tên kênh thì không nhắc tên kênh trong lời đọc hay callout).
+- Cảnh 1 (template: "satellite_broll"): Vào thẳng cú sốc/nghịch lý/câu hỏi đắt giá ngay câu đầu tiên. TUYỆT ĐỐI KHÔNG nhắc "từ vệ tinh", "từ trên cao", "nhìn vào màn hình".
+- Đảo đều các template trong danh sách {tpl_ids}: Cảnh 1 dùng "satellite_broll", Cảnh 9 dùng "crossroads_cta", Cảnh 2–8 dùng đa dạng (dossier_card, bar_comparison, trend_crash_chart, donut_metrics, balance_scale, two_cards, stress_meter) — KHÔNG để 2 cảnh liên tiếp trùng template.
+- KHÔNG dùng ký tự mũi tên "→" hay emoji trong chữ hiển thị (viết "95% CÒN 34%" hoặc "8-13%").
+- Lời đọc ("narration") viết rõ chữ/số để giọng đọc tiếng Việt phát âm tự nhiên (ví dụ "191 triệu", "8,4 đến 9,1 phần trăm"), mỗi cảnh 28–42 từ.
+- Chọn "prop" và "prop2" chỉ từ danh sách: {prop_ids}.
+
+SCHEMA JSON CHÍNH XÁC:
+{{
+  "title": "Tiêu đề ngắn gọn sắc bén của video",
+  "broll_query": "3-5 English keywords for Pixabay 1080p B-roll matching topic",
+  "tiktok_caption": "Caption TikTok ngắn cuốn + 5 hashtag phù hợp chủ đề",
+  "pinned_comment": "Câu hỏi tranh luận 2 phe để ghim đầu bình luận",
+  "cover": {{
+    "line1": "DÒNG CHÍNH NỔI BẬT (TỐI ĐA 4 TỪ)",
+    "line2": "DÒNG PHỤ CÓ SỐ LIỆU/Ý CHÍNH (TỐI ĐA 6 TỪ)",
+    "red_bar": "THANH ĐỎ HOOK CÂU HỎI (TỐI ĐA 7 TỪ)",
+    "bottom_ticker": "3 ĐIỂM NỔI BẬT NGĂN CÁCH BẰNG DẤU CHẤM",
+    "props": ["prop_id_1", "prop_id_2", "prop_id_3"]
+  }},
+  "scenes": [
+    {{
+      "id": 1,
+      "template": "satellite_broll",
+      "kicker": "NHÃN NGẮN 2-4 TỪ",
+      "headline1": "TIÊU ĐỀ DÒNG 1 (TỐI ĐA 5 TỪ)",
+      "headline2": "TIÊU ĐỀ DÒNG 2 (TỐI ĐA 5 TỪ)",
+      "hero_stat": "CON SỐ HOẶC ĐIỂM NHẤN CHÍNH",
+      "callout": "Câu chốt ngắn 1 dòng (tối đa 10 từ)",
+      "source": "Nguồn số liệu ngắn gọn (để trống nếu không cần)",
+      "prop": "prop_id",
+      "prop2": "prop_id_2",
+      "items": [
+        {{"label": "Nhãn 1", "value": "Số 1", "sub": "Mô tả ngắn", "weight": 0.85}},
+        {{"label": "Nhãn 2", "value": "Số 2", "sub": "Mô tả ngắn", "weight": 0.60}},
+        {{"label": "Nhãn 3", "value": "Số 3", "sub": "Mô tả ngắn", "weight": 0.40}}
+      ],
+      "narration": "Lời đọc tiếng Việt tự nhiên cho cảnh này (28-42 từ)."
+    }}
+  ]
+}}"""
+
+    parsed = _call_gemini_json(prompt, temperature=0.45, timeout=65)
+    if not isinstance(parsed.get("scenes"), list) or len(parsed["scenes"]) < 3:
+        raise RuntimeError("Gemini trả về kịch bản không đủ số cảnh.")
+    parsed["brand_name"] = brand_name.strip()
+    parsed["episode_code"] = episode_code.strip()
+    parsed["location_preset"] = location_preset
+    parsed["topic"] = topic
+    parsed["reference_url"] = reference_url.strip()
+    parsed["reference_style"] = ref_info
+    parsed["voice_key"] = voice_key if voice_key in ("north_male", "north_female") else "north_male"
+    parsed["theme_id"] = theme_id if theme_id in THEME_CATALOG else "amber_night"
+    parsed["frame_style"] = frame_style if frame_style in ("tiktok_frame", "minimal_clean") else "tiktok_frame"
+    return parsed
