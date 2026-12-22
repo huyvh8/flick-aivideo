@@ -34,5 +34,6 @@ celery_app.conf.update(
     task_routes={
         "app.workers.tasks.generate_project_assets": {"queue": "ai_assets"},
         "app.workers.tasks.render_final_video": {"queue": "media_render"},
+        "app.workers.tasks.render_hosovimo_episode_task": {"queue": "media_render"},
     },
 )

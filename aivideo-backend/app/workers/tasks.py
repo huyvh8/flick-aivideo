@@ -1236,3 +1236,37 @@ def render_final_video(self, project_id: str, render_job_id: str):
         logger.error(f"Render Task failed for project {project_id}: {err_msg}", exc_info=True)
         _update_project_and_job_failed(project_id, render_job_id, err_msg)
         raise
+
+
+@celery_app.task(bind=True, name="app.workers.tasks.render_hosovimo_episode_task")
+def render_hosovimo_episode_task(self, ep_id: str, fps: int = 30):
+    from app.api.v1.endpoints.hosovimo import _load_episode, _save_episode
+    from app.services.hosovimo_engine import render_hosovimo_episode
+
+    logger.info(f"[HSVM] Starting render task | ep={ep_id} fps={fps}")
+    ep = _load_episode(ep_id)
+
+    def on_progress(pct: int, msg: str):
+        ep["status"] = "RENDERING"
+        ep["progress"] = pct
+        ep["step_message"] = msg
+        _save_episode(ep)
+        self.update_state(state="PROGRESS", meta={"progress": pct, "step": msg})
+
+    try:
+        video_url, thumb_url = render_hosovimo_episode(ep, fps=fps, on_progress=on_progress)
+        ep["status"] = "COMPLETED"
+        ep["progress"] = 100
+        ep["step_message"] = "Đã xuất xong MP4 + ảnh bìa 3:4!"
+        ep["video_url"] = video_url
+        ep["thumb_url"] = thumb_url
+        ep["error"] = None
+        _save_episode(ep)
+        return {"id": ep_id, "status": "COMPLETED", "video_url": video_url, "thumb_url": thumb_url}
+    except Exception as exc:
+        logger.error(f"[HSVM] Render failed for {ep_id}: {exc}", exc_info=True)
+        ep["status"] = "FAILED"
+        ep["error"] = str(exc)
+        ep["step_message"] = f"Lỗi khi dựng video: {exc}"
+        _save_episode(ep)
+        raise

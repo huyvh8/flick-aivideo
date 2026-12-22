@@ -5,9 +5,10 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
-assets/hosovimo_*
+assets/hosovimo_ep*
 assets/audio/*.wav
 assets/audio/*.mp3
+!assets/audio/bgm_intel_doc_pulse.mp3
 *.mp4
 *.mov
 *.zip

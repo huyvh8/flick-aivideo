@@ -21,10 +21,12 @@ aivideo-backend/assets/audio/*.mp3
 *.mov
 *.wav
 *.mp3
+!aivideo-backend/assets/audio/bgm_intel_doc_pulse.mp3
 *.zip
 *.jpg
 *.jpeg
 *.png
+!aivideo-backend/assets/hosovimo_props/*.jpg
 !aivideo-frontend/public/*.png
 !aivideo-frontend/public/*.svg
 
