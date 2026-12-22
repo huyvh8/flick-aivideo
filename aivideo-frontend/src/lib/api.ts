@@ -1,7 +1,15 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL !== undefined
-    ? process.env.NEXT_PUBLIC_API_URL
-    : "http://localhost:8000";
+export const API_BASE_URL = (() => {
+  const configured = (process.env.NEXT_PUBLIC_API_URL || "").trim();
+  if (configured) return configured;
+  if (
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") &&
+    window.location.port === "3000"
+  ) {
+    return "http://localhost:8000";
+  }
+  return "";
+})();
 
 export type VideoStyleMode =
   | "stick_explainer"
