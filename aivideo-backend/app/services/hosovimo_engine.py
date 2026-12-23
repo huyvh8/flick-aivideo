@@ -1860,6 +1860,8 @@ def _call_gemini_json(
             except Exception as exc:
                 last_err = exc
                 logger.warning("Gemini JSON call (%s, search=%s, att %d) failed: %s", m, use_google_search, att + 1, exc)
+                if use_google_search and "429" in str(exc):
+                    raise RuntimeError(f"Search grounding quota 429: {exc}")
                 if att == 0 and any(code in str(exc) for code in ("429", "503")):
                     time.sleep(2)
                     continue
@@ -2004,9 +2006,42 @@ def _vi_fold(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+_VI_SYNONYM_PHRASES: Tuple[Tuple[str, str], ...] = (
+    ("tri tue nhan tao", "concept_ai"),
+    ("tu dong hoa", "concept_ai"),
+    ("may hoc", "concept_ai"),
+    ("mua nha", "concept_bds_nha"),
+    ("thue nha", "concept_bds_nha"),
+    ("so huu nha", "concept_bds_nha"),
+    ("bat dong san", "concept_bds_nha"),
+    ("chung cu", "concept_bds_nha"),
+    ("can ho", "concept_bds_nha"),
+    ("nha noi do", "concept_bds_nha"),
+    ("ban dan", "concept_chip_ai"),
+    ("quang khac", "concept_chip_ai"),
+    ("thu nhap", "concept_thu_nhap"),
+    ("muc luong", "concept_thu_nhap"),
+    ("tri hoan", "concept_tri_hoan"),
+    ("that nghiep", "concept_viec_lam"),
+    ("thi truong lao dong", "concept_viec_lam"),
+    ("tuyen dung", "concept_viec_lam"),
+)
+
+
 def _vi_keywords(text: str) -> set:
-    toks = _vi_fold(text).split()
-    return {t for t in toks if (len(t) >= 3 or any(c.isdigit() for c in t)) and t not in _VI_STOPWORDS}
+    folded = _vi_fold(text)
+    toks = folded.split()
+    kws = {t for t in toks if (len(t) >= 3 or any(c.isdigit() for c in t)) and t not in _VI_STOPWORDS}
+    if "ai" in toks:
+        kws.add("concept_ai")
+    if "chip" in toks or "nvidia" in toks or "euv" in toks:
+        kws.add("concept_chip_ai")
+    if "luong" in toks:
+        kws.add("concept_thu_nhap")
+    for phrase, tag in _VI_SYNONYM_PHRASES:
+        if phrase in folded:
+            kws.add(tag)
+    return kws
 
 
 def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence[str]) -> bool:
@@ -2016,6 +2051,7 @@ def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence
         return True
     c_kw_title = _vi_keywords(cand_title)
     c_kw_all = _vi_keywords(f"{cand_title} {cand_extra}")
+    c_concepts = {t for t in c_kw_title if t.startswith("concept_")}
 
     for raw_ex in existing_texts:
         ex_norm = _vi_fold(str(raw_ex or ""))
@@ -2028,6 +2064,14 @@ def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence
         e_kw = _vi_keywords(ex_norm)
         if not e_kw:
             continue
+        e_concepts = {t for t in e_kw if t.startswith("concept_")}
+        # Block rephrased same-pillar ideas (e.g. "Thuê nhà" vs "Mua nhà nội đô", "AI & thu nhập" vs "Tự động hóa & bằng đại học")
+        if c_concepts and e_concepts:
+            shared_c = c_concepts & e_concepts
+            if len(shared_c) >= 2 or (shared_c & {"concept_bds_nha", "concept_chip_ai", "concept_tri_hoan"}):
+                return True
+            if "concept_ai" in shared_c and ({"concept_thu_nhap", "concept_viec_lam"} & (c_kw_all | e_kw)):
+                return True
         for c_kw in (c_kw_title, c_kw_all):
             if not c_kw:
                 continue
@@ -2109,7 +2153,7 @@ TIÊU CHUẨN BIÊN TẬP BẮT BUỘC (CẤM TUYỆT ĐỐI NỘI DUNG RÁC):
    - Hook 2 giây đầu phải tạo nghịch lý / cú lật nhận thức mạnh.
    - Đánh trực diện vào tiền bạc, sự nghiệp, sức khỏe, tâm lý hoặc tương lai sát sườn người xem Việt Nam.
    - Có góc tranh luận 2 phe tự nhiên để bùng nổ bình luận & chia sẻ.
-5. ĐA DẠNG TRONG CÙNG 1 ĐỢT: {ask_n} ý tưởng phải thuộc các chủ đề & góc nhìn HOÀN TOÀN KHÁC NHAU, không lặp nhau.
+5. ĐA DẠNG TRONG CÙNG 1 ĐỢT & KHÔNG LẶP CHỦ ĐỀ LÕI: {ask_n} ý tưởng phải thuộc các chủ đề lõi HOÀN TOÀN KHÁC NHAU (nếu danh sách cấm đã có BĐS/nhà ở, AI/việc làm, chip bán dẫn hoặc trì hoãn thì TUYỆT ĐỐI chuyển sang các mảng hoàn toàn mới như y sinh học, năng lượng, địa chính trị thương mại, lịch sử kinh tế, tâm lý học đám đông, nông nghiệp công nghệ, hạ tầng giao thông, kinh tế văn hóa/giải trí, nhân khẩu học...).
 
 TRẢ VỀ DUY NHẤT JSON THUẦN (không lời dẫn, không ```json) ĐÚNG SCHEMA:
 {{

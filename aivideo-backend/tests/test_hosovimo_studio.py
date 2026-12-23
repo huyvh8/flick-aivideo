@@ -248,13 +248,15 @@ def test_saved_style_profiles_refine_and_prompt_sync(tmp_path):
 def test_viral_idea_deduplicator_and_anti_garbage_filter():
     from app.services.hosovimo_engine import _is_high_quality_idea, generate_style_ideas, is_duplicate_idea
 
-    # 1. Deduplicator must catch exact, rephrased, and accent-stripped duplicates
+    # 1. Deduplicator must catch exact, rephrased, synonym-pillar, and accent-stripped duplicates
     existing = [
         "Cuộc Đua Chip AI Mỹ Trung Và Cơ Hội Cho Việt Nam",
         "Nghịch lý giá nhà chung cư 70 triệu/m2 trong khi lương Gen Z 12 triệu",
+        "Nghịch lý AI và thu nhập Gen Z",
     ]
     assert is_duplicate_idea("Mỹ Trung đua chip AI và cơ hội bán dẫn Việt Nam", "", existing) is True
-    assert is_duplicate_idea("Giá chung cư 70 triệu một mét vuông lương 12 triệu mua sao nổi", "", existing) is True
+    assert is_duplicate_idea("Bẫy Thu Nhập 30 Triệu Đồng Và Sự Sụp Đổ Của Giấc Mơ Mua Nhà Nội Đô", "", existing) is True
+    assert is_duplicate_idea("Nghịch Lý Tự Động Hóa: Bằng Đại Học Đang Mất Giá Trị Trước Trí Tuệ Nhân Tạo", "thị trường lao động", existing) is True
     assert is_duplicate_idea("Tại sao Nhật Bản giảm phát 30 năm nhưng người dân vẫn sống thọ top 1 thế giới?", "Kinh tế vĩ mô và nhân khẩu học", existing) is False
 
     # 2. Anti-garbage quality gate must reject motivational fluff / dataless ideas
