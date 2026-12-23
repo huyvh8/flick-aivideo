@@ -317,14 +317,27 @@ def load_sticker_prop(prop_id: str, max_dim: int = 500, border_px: int = 8) -> I
     return im
 
 
+_PASTE_CACHE: Dict[Tuple[int, int, int], Image.Image] = {}
+
+
 def paste_centered(canvas: Image.Image, img: Image.Image, cx: int, cy: int, scale: float = 1.0, angle: float = 0.0) -> None:
-    im = img
-    if abs(scale - 1.0) > 0.01:
-        nw = max(4, int(im.width * scale))
-        nh = max(4, int(im.height * scale))
-        im = im.resize((nw, nh), Image.Resampling.LANCZOS)
-    if abs(angle) > 0.2:
-        im = im.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+    s_key = int(round(scale * 100))
+    a_key = int(round(angle * 10))
+    if s_key == 100 and a_key == 0:
+        im = img
+    else:
+        ckey = (id(img), s_key, a_key)
+        im = _PASTE_CACHE.get(ckey)
+        if im is None:
+            im = img
+            if abs(scale - 1.0) > 0.01:
+                nw = max(4, int(im.width * scale))
+                nh = max(4, int(im.height * scale))
+                im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+            if abs(angle) > 0.2:
+                im = im.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+            if len(_PASTE_CACHE) < 64:
+                _PASTE_CACHE[ckey] = im
     x = int(cx - im.width / 2)
     y = int(cy - im.height / 2)
     canvas.paste(im, (x, y), im if im.mode == "RGBA" else None)
@@ -1430,7 +1443,8 @@ def render_hosovimo_episode(
         "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(fps),
         "-i", "-", "-i", str(master_wav),
         "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", ff_threads,
+        "-c:v", "libx264", "-preset", "superfast", "-crf", "21",
+        "-x264-params", f"rc-lookahead=6:ref=1:bframes=0:threads={ff_threads}",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         "-c:a", "aac", "-b:a", "192k", "-ar", str(SR),
         "-shortest", str(tmp_mp4),
@@ -1438,8 +1452,22 @@ def render_hosovimo_episode(
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
 
+    def _active_sub_state(t_now: float) -> Tuple[int, int]:
+        for ci, ch in enumerate(sub_chunks):
+            if ch["start"] <= t_now <= ch["end"]:
+                for wi, w in enumerate(ch["words"]):
+                    if w["start"] - 0.04 <= t_now <= w["end"] + 0.08:
+                        return ci, wi
+                return ci, -1
+        return -1, -1
+
     trans_dur = 0.20
     last_pct = 50
+    step_stride = max(1, int(round(fps / 15.0)))  # 2 for 30fps, 4 for 60fps -> crisp 15Hz motion graphics
+    last_raw: Optional[bytes] = None
+    last_key: Optional[Tuple[Any, ...]] = None
+    _PASTE_CACHE.clear()
+
     for fi in range(total_frames):
         gt = fi / fps
         s_idx = len(scene_windows) - 1
@@ -1457,23 +1485,46 @@ def render_hosovimo_episode(
             broll_cache["img"] = None
             broll_cache["idx"] = -1
 
-        fr = render_single_scene_frame(
-            sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
-            broll_cache=broll_cache, broll_fps=12,
+        tpl = sc.get("template") or "dossier_card"
+        sub_st = _active_sub_state(gt)
+        is_dynamic = (
+            tpl in ("satellite_broll", "balance_scale")
+            or (s_idx > 0 and lt < trans_dur)
+            or lt < 3.6
         )
-        if s_idx > 0 and lt < trans_dur:
-            tp = lt / trans_dur
-            fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
+        if is_dynamic:
+            frame_key: Tuple[Any, ...] = (s_idx, fi // step_stride, sub_st)
+        else:
+            # Settled hold tail: redraw only when active subtitle word changes or every ~0.35s for progress bar
+            frame_key = (s_idx, "hold", sub_st, fi // max(step_stride, int(fps * 0.35)))
 
-        _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts, theme=theme, frame_style=frame_style)
-        _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"], accent=theme["accent"])
-        proc.stdin.write(fr.convert("RGB").tobytes())
+        if last_raw is None or frame_key != last_key:
+            fr = render_single_scene_frame(
+                sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
+                broll_cache=broll_cache, broll_fps=12,
+            )
+            if s_idx > 0 and lt < trans_dur:
+                tp = lt / trans_dur
+                fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
+
+            _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts, theme=theme, frame_style=frame_style)
+            _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"], accent=theme["accent"])
+            last_raw = fr.tobytes() if fr.mode == "RGB" else fr.convert("RGB").tobytes()
+            last_key = frame_key
+            del fr
+
+        proc.stdin.write(last_raw)
+
+        if fi % 150 == 149:
+            gc.collect()
 
         pct = 50 + int(47 * (fi / max(1, total_frames)))
         if pct >= last_pct + 3:
             last_pct = pct
             prog(pct, f"Đang dựng hình {fi}/{total_frames} khung ({pct}%)...")
 
+    last_raw = None
+    _PASTE_CACHE.clear()
     proc.stdin.close()
     rc = proc.wait()
     if rc != 0:
