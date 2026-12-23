@@ -1923,6 +1923,74 @@ Trả về JSON đúng schema:
     }
 
 
+def refine_style_profile(profile: Dict[str, Any], feedback: str) -> Dict[str, Any]:
+    """Use Gemini to absorb user's Vietnamese customization feedback into structured Style DNA."""
+    fb = (feedback or "").strip()
+    if not fb:
+        return dict(profile)
+
+    updated = dict(profile)
+    existing_custom = (updated.get("custom_instructions") or "").strip()
+    fallback_custom = f"{existing_custom}\n- {fb}".strip() if existing_custom else fb
+
+    if not settings.GEMINI_API_KEY:
+        updated["custom_instructions"] = fallback_custom
+        return updated
+
+    prompt = f"""Bạn là đạo diễn phong cách video ngắn TikTok/Shorts/Reels.
+Người dùng đã lưu một PHONG CÁCH (Style Profile) và vừa gửi yêu cầu TÙY CHỈNH để AI hiểu và áp dụng đồng bộ cho các video sau.
+
+PHONG CÁCH HIỆN TẠI:
+- Tên: {updated.get("name", "")}
+- Tóm tắt: {updated.get("summary", "")}
+- Hook 3s: {updated.get("hook_style", "")}
+- Nhịp cắt: {updated.get("pacing", "")}
+- Giọng điệu: {updated.get("tone", "")}
+- Yêu cầu riêng trước đó: {existing_custom or "(chưa có)"}
+- Giọng đọc hiện tại: {updated.get("voice_key", "north_male")}
+- Tông màu hiện tại: {updated.get("theme_id", "amber_night")}
+- Khung hiển thị hiện tại: {updated.get("frame_style", "tiktok_frame")}
+- Từ khóa B-roll hiện tại: {updated.get("suggested_broll_query", "")}
+
+YÊU CẦU TÙY CHỈNH MỚI TỪ NGƯỜI DÙNG:
+{fb}
+
+NHIỆM VỤ: Cập nhật lại Style DNA bằng tiếng Việt ngắn gọn, rõ ràng, cụ thể để AI viết kịch bản luôn tuân thủ chính xác ở mọi tập sau. Giữ lại điểm tốt cũ nếu người dùng không yêu cầu đổi.
+Trả về DUY NHẤT JSON thuần (không ```json):
+{{
+  "summary": "Tóm tắt 1-2 câu đã cập nhật đúng ý người dùng",
+  "hook_style": "Cách mở đầu 3 giây đầu",
+  "pacing": "Nhịp cắt cảnh & cấu trúc câu",
+  "tone": "Giọng điệu & sắc thái kể chuyện",
+  "custom_instructions": "Danh sách quy tắc ngắn gọn, rõ ràng AI BẮT BUỘC tuân theo từ góp ý của người dùng",
+  "voice_key": "north_male hoặc north_female (giữ nguyên nếu người dùng không yêu cầu đổi)",
+  "theme_id": "amber_night hoặc cyan_radar hoặc crimson_pulse (giữ nguyên nếu người dùng không yêu cầu đổi)",
+  "frame_style": "tiktok_frame hoặc minimal_clean (giữ nguyên nếu người dùng không yêu cầu đổi)",
+  "suggested_broll_query": "3-5 English keywords for Pixabay B-roll"
+}}"""
+    try:
+        res = _call_gemini_json(prompt, temperature=0.35, timeout=35)
+        if isinstance(res, dict):
+            for k in ("summary", "hook_style", "pacing", "tone", "custom_instructions", "suggested_broll_query"):
+                val = str(res.get(k) or "").strip()
+                if val:
+                    updated[k] = val
+            if res.get("voice_key") in ("north_male", "north_female"):
+                updated["voice_key"] = res["voice_key"]
+            if res.get("theme_id") in THEME_CATALOG:
+                updated["theme_id"] = res["theme_id"]
+            if res.get("frame_style") in ("tiktok_frame", "minimal_clean"):
+                updated["frame_style"] = res["frame_style"]
+            if not updated.get("custom_instructions"):
+                updated["custom_instructions"] = fallback_custom
+            return updated
+    except Exception as exc:
+        logger.warning("refine_style_profile fallback: %s", exc)
+
+    updated["custom_instructions"] = fallback_custom
+    return updated
+
+
 def generate_hosovimo_script(
     topic: str,
     brand_name: str = "",
@@ -1933,13 +2001,33 @@ def generate_hosovimo_script(
     voice_key: str = "north_male",
     theme_id: str = "amber_night",
     frame_style: str = "tiktok_frame",
+    style_profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Generate a sharp 9-scene broadcast documentary video script from any prompt + optional reference video URL."""
+    """Generate a sharp 9-scene broadcast documentary video script from any prompt + optional pinned/reference style."""
     prop_ids = [p["id"] for p in PROP_CATALOG]
     tpl_ids = [t["id"] for t in TEMPLATE_CATALOG]
 
     ref_info = reference_style
-    if reference_url and not ref_info:
+    if style_profile:
+        ref_info = {
+            "style_profile_id": style_profile.get("id", ""),
+            "name": style_profile.get("name", ""),
+            "url": style_profile.get("source_url") or reference_url or "",
+            "platform": style_profile.get("platform") or "custom",
+            "author": style_profile.get("author") or "",
+            "title": style_profile.get("title") or style_profile.get("name") or "",
+            "style_dna": {
+                "summary": style_profile.get("summary", ""),
+                "hook_style": style_profile.get("hook_style", ""),
+                "pacing": style_profile.get("pacing", ""),
+                "tone": style_profile.get("tone", ""),
+                "custom_instructions": style_profile.get("custom_instructions", ""),
+                "recommended_theme": style_profile.get("theme_id", theme_id),
+                "recommended_voice": style_profile.get("voice_key", voice_key),
+                "suggested_broll_query": style_profile.get("suggested_broll_query", ""),
+            },
+        }
+    elif reference_url and not ref_info:
         try:
             ref_info = analyze_reference_url(reference_url)
         except Exception:
@@ -1948,13 +2036,17 @@ def generate_hosovimo_script(
     ref_block = ""
     if ref_info:
         dna = ref_info.get("style_dna") or ref_info
+        custom_instr = str(dna.get("custom_instructions") or ref_info.get("custom_instructions") or "").strip()
+        style_label = ref_info.get("name") or ref_info.get("author") or ref_info.get("title") or ref_info.get("url") or "Phong cách đã lưu"
         ref_block = (
-            "\nPHONG CÁCH HỌC TỪ VIDEO MẪU NGƯỜI DÙNG GỬI (HÃY ÁP DỤNG NHỊP KỂ & CẤU TRÚC NÀY):\n"
-            f"- Video mẫu: {ref_info.get('author') or ''} {ref_info.get('title') or ref_info.get('url') or ''}\n"
+            "\nPHONG CÁCH ĐÃ GHIM & ĐỒNG BỘ CỦA NGƯỜI DÙNG (BẮT BUỘC TUÂN THỦ NHỊP KỂ, CẤU TRÚC & CHẤT RIÊNG NÀY):\n"
+            f"- Tên/Nguồn phong cách: {style_label}\n"
             f"- Tóm tắt style: {dna.get('summary', '')}\n"
-            f"- Cách mở hook: {dna.get('hook_style', '')}\n"
+            f"- Cách mở hook 3s đầu: {dna.get('hook_style', '')}\n"
             f"- Nhịp cắt & giọng kể: {dna.get('pacing', '')} | {dna.get('tone', '')}\n"
         )
+        if custom_instr:
+            ref_block += f"- YÊU CẦU TÙY CHỈNH RIÊNG BẮT BUỘC TỪ NGƯỜI DÙNG:\n{custom_instr}\n"
 
     channel_line = f'cho kênh "{brand_name}"' if brand_name.strip() else "đa năng (KHÔNG tự bịa tên kênh cố định)"
     voice_note = "giọng nữ miền Bắc truyền cảm, gãy gọn" if voice_key == "north_female" else "giọng nam miền Bắc ấm áp, sắc bén"
@@ -2016,8 +2108,13 @@ SCHEMA JSON CHÍNH XÁC:
     parsed["episode_code"] = episode_code.strip()
     parsed["location_preset"] = location_preset
     parsed["topic"] = topic
-    parsed["reference_url"] = reference_url.strip()
+    parsed["reference_url"] = reference_url.strip() or (style_profile.get("source_url", "") if style_profile else "")
     parsed["reference_style"] = ref_info
+    if style_profile:
+        parsed["style_profile_id"] = style_profile.get("id", "")
+        parsed["style_profile_name"] = style_profile.get("name", "")
+        if not parsed.get("broll_query") and style_profile.get("suggested_broll_query"):
+            parsed["broll_query"] = style_profile["suggested_broll_query"]
     parsed["voice_key"] = voice_key if voice_key in ("north_male", "north_female") else "north_male"
     parsed["theme_id"] = theme_id if theme_id in THEME_CATALOG else "amber_night"
     parsed["frame_style"] = frame_style if frame_style in ("tiktok_frame", "minimal_clean") else "tiktok_frame"

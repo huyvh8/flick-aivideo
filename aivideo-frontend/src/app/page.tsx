@@ -12,7 +12,6 @@ import {
   Mic,
   Volume2,
   Square,
-  Link2,
   Save,
   LogOut,
   Clock,
@@ -21,6 +20,11 @@ import {
   Smartphone,
   ChevronDown,
   ChevronUp,
+  Pin,
+  Pencil,
+  Plus,
+  Wand2,
+  X,
 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -71,6 +75,29 @@ interface RefAnalysis {
   };
 }
 
+interface SavedStyleProfile {
+  id: string;
+  name: string;
+  is_default: boolean;
+  source_url: string;
+  platform: string;
+  author: string;
+  title: string;
+  summary: string;
+  hook_style: string;
+  pacing: string;
+  tone: string;
+  custom_instructions: string;
+  voice_key: string;
+  theme_id: string;
+  frame_style: string;
+  brand_name: string;
+  location_preset: string;
+  suggested_broll_query: string;
+  created_at?: number;
+  updated_at?: number;
+}
+
 interface StudioEpisode {
   id: string;
   title: string;
@@ -81,6 +108,8 @@ interface StudioEpisode {
   topic?: string;
   reference_url?: string;
   reference_style?: RefAnalysis | null;
+  style_profile_id?: string;
+  style_profile_name?: string;
   voice_key: string;
   theme_id: string;
   frame_style: string;
@@ -104,6 +133,8 @@ interface EpisodeSummary {
   brand_name?: string;
   voice_key?: string;
   theme_id?: string;
+  style_profile_id?: string;
+  style_profile_name?: string;
   status: string;
   progress: number;
   video_url?: string | null;
@@ -133,7 +164,15 @@ export default function UniversalVideoStudioPage() {
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeSummary[]>([]);
 
-  // Core simple inputs
+  // Core simple inputs + Pinned Styles
+  const [savedStyles, setSavedStyles] = useState<SavedStyleProfile[]>([]);
+  const [activeStyleId, setActiveStyleId] = useState<string | null>(null);
+  const [editingStyle, setEditingStyle] = useState<SavedStyleProfile | null>(null);
+  const [styleFeedback, setStyleFeedback] = useState("");
+  const [isRefiningStyle, setIsRefiningStyle] = useState(false);
+  const [isSavingStyle, setIsSavingStyle] = useState(false);
+  const [styleNotice, setStyleNotice] = useState<string | null>(null);
+
   const [referenceUrl, setReferenceUrl] = useState("");
   const [refAnalysis, setRefAnalysis] = useState<RefAnalysis | null>(null);
   const [isAnalyzingRef, setIsAnalyzingRef] = useState(false);
@@ -182,6 +221,40 @@ export default function UniversalVideoStudioPage() {
     audio.play().catch(() => setPlayingVoice(null));
   };
 
+  const applyStyleToForm = useCallback((st: SavedStyleProfile) => {
+    setActiveStyleId(st.id);
+    if (st.voice_key) setVoiceKey(st.voice_key);
+    if (st.theme_id) setThemeId(st.theme_id);
+    if (st.frame_style) setFrameStyle(st.frame_style);
+    setBrandName(st.brand_name || "");
+    if (st.location_preset) setLocationPreset(st.location_preset);
+    setBrollQuery(st.suggested_broll_query || "");
+    if (st.source_url) setReferenceUrl(st.source_url);
+    setRefAnalysis(null);
+  }, []);
+
+  const flashStyleNotice = (msg: string) => {
+    setStyleNotice(msg);
+    setTimeout(() => setStyleNotice((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  const loadStyles = useCallback(async (autoSelectDefault = false) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        const list: SavedStyleProfile[] = data.styles || [];
+        setSavedStyles(list);
+        if (autoSelectDefault && list.length > 0) {
+          const def = list.find((s) => s.is_default) || list[0];
+          applyStyleToForm(def);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [applyStyleToForm]);
+
   const loadEpisodes = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes`, { cache: "no-store" });
@@ -209,12 +282,13 @@ export default function UniversalVideoStudioPage() {
       } catch {
         setHealthOk(false);
       }
+      loadStyles(true);
       loadEpisodes();
     })();
     return () => {
       if (audioRef.current) audioRef.current.pause();
     };
-  }, [loadEpisodes]);
+  }, [loadEpisodes, loadStyles]);
 
   useEffect(() => {
     setThumbRetry(0);
@@ -249,14 +323,22 @@ export default function UniversalVideoStudioPage() {
       const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/analyze-reference`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: clean }),
+        body: JSON.stringify({ url: clean, auto_save: true }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Không phân tích được link mẫu.");
-      setRefAnalysis(data);
-      if (data.style_dna?.recommended_theme) setThemeId(data.style_dna.recommended_theme);
-      if (data.style_dna?.suggested_broll_query && !brollQuery) {
-        setBrollQuery(data.style_dna.suggested_broll_query);
+      if (data.saved_style) {
+        const saved: SavedStyleProfile = data.saved_style;
+        await loadStyles(false);
+        applyStyleToForm(saved);
+        setEditingStyle(null);
+        flashStyleNotice(`Đã học & ghim phong cách "${saved.name}" lên trang!`);
+      } else {
+        setRefAnalysis(data);
+        if (data.style_dna?.recommended_theme) setThemeId(data.style_dna.recommended_theme);
+        if (data.style_dna?.suggested_broll_query && !brollQuery) {
+          setBrollQuery(data.style_dna.suggested_broll_query);
+        }
       }
     } catch (err: any) {
       setErrorMsg(err?.message || "Lỗi phân tích link mẫu.");
@@ -264,6 +346,166 @@ export default function UniversalVideoStudioPage() {
       setIsAnalyzingRef(false);
     }
   };
+
+  const handleCreateCustomStyle = async () => {
+    setErrorMsg(null);
+    setIsSavingStyle(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: brandName.trim() || `Phong cách #${savedStyles.length + 1}`,
+          is_default: true,
+          source_url: referenceUrl.trim(),
+          summary: refAnalysis?.style_dna?.summary || "Phong cách kể chuyện phân tích sắc bén, số liệu rõ ràng, cắt cảnh nhanh 9 nhịp.",
+          hook_style: refAnalysis?.style_dna?.hook_style || "Mở thẳng vào con số gây sốc hoặc câu hỏi đắt giá trong 3 giây đầu",
+          pacing: refAnalysis?.style_dna?.pacing || "Nhanh, gãy gọn, mỗi cảnh 1 ý chính + con số nổi bật",
+          tone: refAnalysis?.style_dna?.tone || "Tự nhiên, sắc bén, gần gũi như người chia sẻ thật",
+          custom_instructions: "",
+          voice_key: voiceKey,
+          theme_id: themeId,
+          frame_style: frameStyle,
+          brand_name: brandName.trim(),
+          location_preset: locationPreset,
+          suggested_broll_query: brollQuery.trim(),
+        }),
+      });
+      const created: SavedStyleProfile = await res.json();
+      if (!res.ok) throw new Error((created as any).detail || "Không tạo được phong cách.");
+      await loadStyles(false);
+      applyStyleToForm(created);
+      setEditingStyle(created);
+      flashStyleNotice(`Đã ghim "${created.name}" — bạn có thể tùy chỉnh thêm bên dưới!`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi tạo phong cách.");
+    } finally {
+      setIsSavingStyle(false);
+    }
+  };
+
+  const handleSaveEditedStyle = async () => {
+    if (!editingStyle) return;
+    setErrorMsg(null);
+    setIsSavingStyle(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editingStyle.name,
+          is_default: editingStyle.is_default,
+          source_url: editingStyle.source_url,
+          summary: editingStyle.summary,
+          hook_style: editingStyle.hook_style,
+          pacing: editingStyle.pacing,
+          tone: editingStyle.tone,
+          custom_instructions: editingStyle.custom_instructions,
+          voice_key: editingStyle.voice_key,
+          theme_id: editingStyle.theme_id,
+          frame_style: editingStyle.frame_style,
+          brand_name: editingStyle.brand_name,
+          location_preset: editingStyle.location_preset,
+          suggested_broll_query: editingStyle.suggested_broll_query,
+        }),
+      });
+      const updated: SavedStyleProfile = await res.json();
+      if (!res.ok) throw new Error((updated as any).detail || "Không lưu được phong cách.");
+      await loadStyles(false);
+      applyStyleToForm(updated);
+      setEditingStyle(null);
+      flashStyleNotice(`Đã lưu tùy chỉnh "${updated.name}" — AI sẽ áp dụng đồng bộ các video sau!`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi lưu phong cách.");
+    } finally {
+      setIsSavingStyle(false);
+    }
+  };
+
+  const handleRefineStyleWithAI = async () => {
+    if (!editingStyle || styleFeedback.trim().length < 3) return;
+    setErrorMsg(null);
+    setIsRefiningStyle(true);
+    try {
+      // Save any local manual tweaks first so AI refines on top of latest text
+      await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editingStyle.name,
+          summary: editingStyle.summary,
+          hook_style: editingStyle.hook_style,
+          pacing: editingStyle.pacing,
+          tone: editingStyle.tone,
+          custom_instructions: editingStyle.custom_instructions,
+          voice_key: editingStyle.voice_key,
+          theme_id: editingStyle.theme_id,
+          frame_style: editingStyle.frame_style,
+          brand_name: editingStyle.brand_name,
+          location_preset: editingStyle.location_preset,
+          suggested_broll_query: editingStyle.suggested_broll_query,
+        }),
+      });
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}/refine`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ feedback: styleFeedback.trim() }),
+      });
+      const refined: SavedStyleProfile = await res.json();
+      if (!res.ok) throw new Error((refined as any).detail || "AI chưa cập nhật được phong cách.");
+      setStyleFeedback("");
+      setEditingStyle(refined);
+      await loadStyles(false);
+      applyStyleToForm(refined);
+      flashStyleNotice("AI đã hiểu yêu cầu, cập nhật DNA phong cách & lưu lại!");
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi nhờ AI chỉnh phong cách.");
+    } finally {
+      setIsRefiningStyle(false);
+    }
+  };
+
+  const handleSetDefaultStyle = async (st: SavedStyleProfile) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${st.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_default: true }),
+      });
+      if (res.ok) {
+        const updated: SavedStyleProfile = await res.json();
+        await loadStyles(false);
+        applyStyleToForm(updated);
+        flashStyleNotice(`Đã ghim "${updated.name}" làm phong cách mặc định!`);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleDeleteStyle = async (st: SavedStyleProfile) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${st.id}`, { method: "DELETE" });
+      if (res.ok) {
+        const data = await res.json();
+        const nextList: SavedStyleProfile[] = data.styles || [];
+        setSavedStyles(nextList);
+        if (editingStyle?.id === st.id) setEditingStyle(null);
+        if (activeStyleId === st.id) {
+          if (nextList.length > 0) {
+            applyStyleToForm(nextList[0]);
+          } else {
+            setActiveStyleId(null);
+          }
+        }
+        flashStyleNotice(`Đã xóa phong cách "${st.name}".`);
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const activeStyle = savedStyles.find((s) => s.id === activeStyleId) || null;
 
   const handleGenerateScript = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -279,8 +521,9 @@ export default function UniversalVideoStudioPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           topic,
+          style_profile_id: activeStyleId || undefined,
           reference_url: referenceUrl.trim(),
-          reference_style: refAnalysis || undefined,
+          reference_style: !activeStyleId ? refAnalysis || undefined : undefined,
           voice_key: voiceKey,
           theme_id: themeId,
           frame_style: frameStyle,
@@ -293,7 +536,7 @@ export default function UniversalVideoStudioPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Không tạo được kịch bản.");
       setActiveEp(data);
-      if (data.reference_style) setRefAnalysis(data.reference_style);
+      if (data.reference_style && !activeStyleId) setRefAnalysis(data.reference_style);
       setOpenSceneIdx(0);
       loadEpisodes();
     } catch (err: any) {
@@ -466,12 +709,82 @@ export default function UniversalVideoStudioPage() {
         {/* STEP 1: ULTRA-SIMPLE CREATE FORM */}
         <section className="rounded-2xl border border-slate-800 bg-[#101826] p-5 sm:p-6 shadow-2xl">
           <form onSubmit={handleGenerateScript} className="space-y-5">
-            {/* 1. Reference Sample Video URL */}
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
-                <Link2 className="w-3.5 h-3.5 text-[#22D3EE]" />
-                1. Link video mẫu muốn làm giống phong cách <span className="text-slate-500 normal-case font-normal">(TikTok / YouTube / Reels — không bắt buộc)</span>
-              </label>
+            {/* 1. Pinned Styles + Learn from Reference Link */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  <Pin className="w-3.5 h-3.5 text-[#F5A623]" />
+                  1. Phong cách đã ghim &amp; học từ link mẫu{" "}
+                  <span className="text-slate-500 normal-case font-normal">(dán 1 lần, ghim vĩnh viễn để đồng bộ mọi video)</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={isSavingStyle}
+                  onClick={handleCreateCustomStyle}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
+                >
+                  <Plus className="w-3 h-3 text-[#F5A623]" />
+                  Lưu cấu hình hiện tại thành phong cách
+                </button>
+              </div>
+
+              {styleNotice && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-emerald-300 text-xs font-medium">
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>{styleNotice}</span>
+                </div>
+              )}
+
+              {/* Pinned Style Chips Bar */}
+              {savedStyles.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {savedStyles.map((st) => {
+                    const selected = activeStyleId === st.id;
+                    const th = themes.find((t) => t.id === st.theme_id);
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          applyStyleToForm(st);
+                          if (editingStyle && editingStyle.id !== st.id) setEditingStyle(null);
+                        }}
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                          selected
+                            ? "border-[#F5A623] bg-[#F5A623]/15 text-white shadow-sm shadow-[#F5A623]/20"
+                            : "border-slate-700/80 bg-[#0B1018] text-slate-300 hover:border-slate-500"
+                        }`}
+                      >
+                        <Pin className={`w-3 h-3 ${st.is_default ? "text-[#F5A623]" : "text-slate-500"}`} />
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: th?.hex || "#F5A623" }} />
+                        <span className="max-w-[180px] truncate">{st.name}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 font-normal">
+                          {st.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"}
+                        </span>
+                        {st.is_default && (
+                          <span className="text-[10px] text-[#F5A623] font-bold">Mặc định</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveStyleId(null);
+                      setEditingStyle(null);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs transition ${
+                      !activeStyleId
+                        ? "border-cyan-400/70 bg-cyan-500/10 text-cyan-200 font-semibold"
+                        : "border-slate-800 bg-[#0B1018] text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Tự do (không áp mẫu)
+                  </button>
+                </div>
+              )}
+
+              {/* Paste Link Input -> Learn & Pin in 1 click */}
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   value={referenceUrl}
@@ -479,7 +792,7 @@ export default function UniversalVideoStudioPage() {
                     setReferenceUrl(e.target.value);
                     if (!e.target.value.trim()) setRefAnalysis(null);
                   }}
-                  placeholder="Dán link TikTok, YouTube Shorts hoặc Reels mẫu vào đây (vd: https://www.tiktok.com/@...)"
+                  placeholder="Dán link TikTok, YouTube Shorts hoặc Reels mẫu để học & ghim mới (vd: https://www.tiktok.com/@...)"
                   className="flex-1 rounded-xl bg-[#0B1018] border border-slate-700/80 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#22D3EE] focus:outline-none"
                 />
                 <button
@@ -489,16 +802,276 @@ export default function UniversalVideoStudioPage() {
                   className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-45 border border-slate-700 text-xs font-semibold text-cyan-300 transition shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isAnalyzingRef ? "animate-spin" : ""}`} />
-                  {isAnalyzingRef ? "Đang phân tích..." : "Học phong cách"}
+                  {isAnalyzingRef ? "Đang học & ghim..." : "Học & Ghim phong cách"}
                 </button>
               </div>
 
-              {refAnalysis && (
-                <div className="mt-2.5 rounded-xl bg-cyan-500/8 border border-cyan-500/30 p-3 text-xs text-slate-200 space-y-1">
+              {/* Active Pinned Style Summary Card + Inline Customizer */}
+              {activeStyle && (
+                <div className="rounded-xl bg-[#0B1018] border border-[#F5A623]/40 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#F5A623]">
+                          <Pin className="w-3.5 h-3.5" />
+                          Đang đồng bộ: {activeStyle.name}
+                        </span>
+                        {activeStyle.author && (
+                          <span className="text-[11px] text-cyan-300">{activeStyle.author}</span>
+                        )}
+                        {activeStyle.brand_name && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
+                            Kênh: {activeStyle.brand_name}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed">{activeStyle.summary}</p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                        {activeStyle.hook_style && (
+                          <span><strong className="text-slate-300">Hook:</strong> {activeStyle.hook_style}</span>
+                        )}
+                        {activeStyle.tone && (
+                          <span><strong className="text-slate-300">Giọng điệu:</strong> {activeStyle.tone}</span>
+                        )}
+                      </div>
+                      {activeStyle.custom_instructions && (
+                        <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-500/8 border border-cyan-500/25 text-[11px] text-cyan-200 whitespace-pre-line">
+                          <strong className="text-cyan-300">Yêu cầu riêng AI đang nhớ:</strong> {activeStyle.custom_instructions}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingStyle(editingStyle?.id === activeStyle.id ? null : { ...activeStyle })
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                          editingStyle?.id === activeStyle.id
+                            ? "border-cyan-400 bg-cyan-500/15 text-cyan-200"
+                            : "border-slate-700 bg-slate-800 hover:bg-slate-700 text-white"
+                        }`}
+                      >
+                        <Pencil className="w-3 h-3" />
+                        {editingStyle?.id === activeStyle.id ? "Đóng chỉnh" : "Tùy chỉnh phong cách"}
+                      </button>
+                      {!activeStyle.is_default && (
+                        <button
+                          type="button"
+                          onClick={() => handleSetDefaultStyle(activeStyle)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-[11px] text-[#F5A623] font-semibold"
+                        >
+                          <Pin className="w-3 h-3" />
+                          Ghim mặc định
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteStyle(activeStyle)}
+                        className="p-1.5 rounded-lg border border-slate-800 text-slate-400 hover:text-red-400 hover:border-red-500/40"
+                        title="Xóa phong cách đã lưu"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Expandable Style Customizer + AI Feedback Box */}
+                  {editingStyle && editingStyle.id === activeStyle.id && (
+                    <div className="pt-3 border-t border-slate-800 space-y-3">
+                      {/* Natural-language AI Refine Box */}
+                      <div className="rounded-xl bg-gradient-to-r from-cyan-500/10 to-[#F5A623]/10 border border-cyan-500/30 p-3 space-y-2">
+                        <label className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-300">
+                          <Wand2 className="w-3.5 h-3.5" />
+                          Nhắn AI chỉnh phong cách theo ý bạn (AI tự hiểu, cập nhật DNA &amp; lưu lại)
+                        </label>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            value={styleFeedback}
+                            onChange={(e) => setStyleFeedback(e.target.value)}
+                            placeholder="VD: Mở đầu gắt hơn trong 2 giây, nhiều con số thực tế, bỏ lời chào thừa, kết 2 phe tranh luận..."
+                            className="flex-1 rounded-lg bg-[#0B1018] border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={styleFeedback.trim().length < 3 || isRefiningStyle}
+                            onClick={handleRefineStyleWithAI}
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-400 hover:brightness-110 disabled:opacity-45 text-[#0B1018] font-bold text-xs transition shrink-0"
+                          >
+                            <Wand2 className={`w-3.5 h-3.5 ${isRefiningStyle ? "animate-spin" : ""}`} />
+                            {isRefiningStyle ? "AI đang học lại..." : "AI hiểu & cập nhật"}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Manual Precision Editing Fields */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Tên phong cách</label>
+                          <input
+                            value={editingStyle.name}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, name: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Tên kênh gắn cố định (để trống = không gắn)</label>
+                          <input
+                            value={editingStyle.brand_name}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, brand_name: e.target.value })}
+                            placeholder="VD: Hồ Sơ Vĩ Mô (hoặc để trống)"
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] text-slate-400 mb-1">Tóm tắt phong cách</label>
+                          <textarea
+                            rows={2}
+                            value={editingStyle.summary}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, summary: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Cách mở Hook 3s đầu</label>
+                          <input
+                            value={editingStyle.hook_style}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, hook_style: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Nhịp cắt &amp; cấu trúc</label>
+                          <input
+                            value={editingStyle.pacing}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, pacing: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Giọng điệu kể chuyện</label>
+                          <input
+                            value={editingStyle.tone}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, tone: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Từ khóa B-roll mặc định (tiếng Anh)</label>
+                          <input
+                            value={editingStyle.suggested_broll_query}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, suggested_broll_query: e.target.value })}
+                            placeholder="VD: stock market charts digital radar"
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] text-[#F5A623] font-semibold mb-1">
+                            Quy tắc / Yêu cầu riêng bắt buộc cho AI (AI đọc lại ở mọi tập mới)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={editingStyle.custom_instructions}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, custom_instructions: e.target.value })}
+                            placeholder="VD: Luôn dùng câu ngắn dưới 15 từ, nhấn mạnh số liệu có đơn vị rõ ràng, không dùng từ sáo rỗng, cảnh cuối đặt câu hỏi 2 phe..."
+                            className="w-full rounded-lg bg-[#101826] border border-[#F5A623]/40 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Synced Visual/Voice Defaults */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div>
+                          <label className="block text-[10px] text-slate-400 mb-1">Giọng mặc định</label>
+                          <select
+                            value={editingStyle.voice_key}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, voice_key: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2 py-1.5 text-xs text-white"
+                          >
+                            {voices.map((v) => (
+                              <option key={v.id} value={v.id}>{v.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-400 mb-1">Tông màu mặc định</label>
+                          <select
+                            value={editingStyle.theme_id}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, theme_id: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2 py-1.5 text-xs text-white"
+                          >
+                            {themes.map((t) => (
+                              <option key={t.id} value={t.id}>{t.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-400 mb-1">Khung TikTok mặc định</label>
+                          <select
+                            value={editingStyle.frame_style}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, frame_style: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2 py-1.5 text-xs text-white"
+                          >
+                            {frameStyles.map((fs) => (
+                              <option key={fs.id} value={fs.id}>{fs.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-400 mb-1">Bản đồ cảnh 1</label>
+                          <select
+                            value={editingStyle.location_preset}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, location_preset: e.target.value })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2 py-1.5 text-xs text-white"
+                          >
+                            {(meta?.locations || []).map((loc) => (
+                              <option key={loc.id} value={loc.id}>{loc.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={editingStyle.is_default}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, is_default: e.target.checked })}
+                            className="accent-[#F5A623]"
+                          />
+                          Tự động áp dụng phong cách này mỗi khi mở trang
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingStyle(null)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSavingStyle || !editingStyle.name.trim()}
+                            onClick={handleSaveEditedStyle}
+                            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#F5A623] hover:brightness-110 disabled:opacity-50 text-[#0B1018] font-bold text-xs"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            {isSavingStyle ? "Đang lưu..." : "Lưu & Đồng bộ"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!activeStyle && refAnalysis && (
+                <div className="rounded-xl bg-cyan-500/8 border border-cyan-500/30 p-3 text-xs text-slate-200 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-cyan-300">
                       Đã học phong cách {refAnalysis.author ? `từ ${refAnalysis.author}` : `(${refAnalysis.platform.toUpperCase()})`}
-                      {refAnalysis.title ? ` — ${refAnalysis.title.slice(0, 70)}` : ""}
                     </span>
                     <button
                       type="button"
@@ -709,8 +1282,8 @@ export default function UniversalVideoStudioPage() {
                     onChange={(e) => setFps(Number(e.target.value))}
                     className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
                   >
-                    <option value={24}>24 FPS · Chuẩn TikTok HD (Nhanh ~1 phút)</option>
-                    <option value={30}>30 FPS · Mượt HD (~1,5 phút)</option>
+                    <option value={24}>24 FPS · Chuẩn TikTok HD (~2 phút)</option>
+                    <option value={30}>30 FPS · Mượt HD (~2,5 phút)</option>
                   </select>
                 </div>
               </div>
@@ -719,7 +1292,14 @@ export default function UniversalVideoStudioPage() {
             {/* Primary CTA */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-slate-400">
-                AI sẽ tự viết 9 cảnh kèm đồ họa số liệu, tạo ảnh bìa 9:16 và chuẩn bị sẵn Caption TikTok.
+                {activeStyle ? (
+                  <span>
+                    Đang áp dụng phong cách đã ghim:{" "}
+                    <strong className="text-[#F5A623]">{activeStyle.name}</strong> — đồng bộ giọng, màu, khung &amp; DNA kể chuyện.
+                  </span>
+                ) : (
+                  "AI sẽ tự viết 9 cảnh kèm đồ họa số liệu, tạo ảnh bìa 9:16 và chuẩn bị sẵn Caption TikTok."
+                )}
               </div>
               <button
                 type="submit"
@@ -1155,7 +1735,13 @@ export default function UniversalVideoStudioPage() {
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold text-white truncate">{ep.title}</div>
-                    <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-400">
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-400">
+                      {ep.style_profile_name && (
+                        <>
+                          <span className="text-[#F5A623] truncate max-w-[110px]">{ep.style_profile_name}</span>
+                          <span>·</span>
+                        </>
+                      )}
                       <span>{ep.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"}</span>
                       <span>·</span>
                       <span

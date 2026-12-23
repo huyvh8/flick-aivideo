@@ -153,3 +153,83 @@ def test_1shot_pcm_wav_wrapper_and_pause_alignment(tmp_path):
     master = tmp_path / "master.wav"
     _mix_master_audio(vo, [(0.05, "radar_ping", 0.5)], 12.5, master, tmp_path)
     assert master.exists() and master.stat().st_size > 100_000
+
+
+def test_saved_style_profiles_refine_and_prompt_sync(tmp_path):
+    from app.services.hosovimo_engine import generate_hosovimo_script, refine_style_profile
+
+    base_style = {
+        "id": "st_demo1234",
+        "name": "Tình Báo Thị Trường",
+        "is_default": True,
+        "source_url": "https://www.tiktok.com/@tinhbao.thitruong",
+        "platform": "tiktok",
+        "author": "@tinhbao.thitruong",
+        "summary": "Phong cách tình báo kinh tế sắc bén.",
+        "hook_style": "Mở bằng số liệu gây sốc 2s đầu",
+        "pacing": "Nhanh 9 nhịp",
+        "tone": "Quyền uy, rõ ràng",
+        "custom_instructions": "",
+        "voice_key": "north_male",
+        "theme_id": "cyan_radar",
+        "frame_style": "tiktok_frame",
+        "brand_name": "HỒ SƠ KINH TẾ",
+        "location_preset": "hanoi_center",
+        "suggested_broll_query": "financial charts digital radar",
+    }
+
+    # 1. Offline refine_style_profile must still absorb user feedback into custom_instructions
+    with patch("app.services.hosovimo_engine.settings.GEMINI_API_KEY", ""):
+        refined_off = refine_style_profile(base_style, "Luôn chèn ít nhất 3 con số có đơn vị rõ ràng")
+        assert "3 con số" in refined_off["custom_instructions"]
+
+    # 2. Online refine_style_profile updates structured DNA from Gemini JSON
+    fake_ai_refine = {
+        "summary": "Phong cách phân tích vĩ mô sắc bén, giàu số liệu thực tế.",
+        "hook_style": "Câu hỏi gắt + con số nghịch lý ngay 2 giây đầu",
+        "pacing": "Câu ngắn dưới 15 từ, cắt cảnh dồn dập",
+        "tone": "Bí ẩn, khách quan, sắc bén",
+        "custom_instructions": "- Chèn ít nhất 3 con số thực tế\n- Kết bằng 2 phe tranh luận",
+        "voice_key": "north_male",
+        "theme_id": "amber_night",
+        "frame_style": "tiktok_frame",
+        "suggested_broll_query": "stock market radar neon",
+    }
+    with patch("app.services.hosovimo_engine.settings.GEMINI_API_KEY", "test-key"), \
+         patch("app.services.hosovimo_engine._call_gemini_json", return_value=fake_ai_refine):
+        refined_on = refine_style_profile(base_style, "Làm giọng bí ẩn hơn, chuyển tông vàng đêm")
+        assert refined_on["theme_id"] == "amber_night"
+        assert "2 phe tranh luận" in refined_on["custom_instructions"]
+
+    # 3. generate_hosovimo_script injects pinned style DNA + custom_instructions into prompt & attaches profile metadata
+    captured = {}
+
+    def fake_gemini(prompt, **kw):
+        captured["prompt"] = prompt
+        return {
+            "title": "Test đồng bộ style",
+            "broll_query": "",
+            "tiktok_caption": "Caption #test",
+            "pinned_comment": "Phe 1 hay Phe 2?",
+            "cover": {"line1": "A", "line2": "B", "red_bar": "C?", "bottom_ticker": "D", "props": ["gpu"]},
+            "scenes": [
+                {"id": 1, "template": "satellite_broll", "narration": "Cảnh 1"},
+                {"id": 2, "template": "dossier_card", "narration": "Cảnh 2"},
+                {"id": 3, "template": "crossroads_cta", "narration": "Cảnh 3"},
+            ],
+        }
+
+    with patch("app.services.hosovimo_engine._call_gemini_json", side_effect=fake_gemini):
+        ep = generate_hosovimo_script(
+            topic="Phân tích giá vàng và dòng tiền 2026",
+            brand_name=refined_on["brand_name"],
+            voice_key=refined_on["voice_key"],
+            theme_id=refined_on["theme_id"],
+            frame_style=refined_on["frame_style"],
+            style_profile=refined_on,
+        )
+    assert "2 phe tranh luận" in captured["prompt"]
+    assert "Tình Báo Thị Trường" in captured["prompt"]
+    assert ep["style_profile_id"] == "st_demo1234"
+    assert ep["style_profile_name"] == "Tình Báo Thị Trường"
+    assert ep["broll_query"] == "stock market radar neon"

@@ -31,11 +31,103 @@ from app.services.hosovimo_engine import (
     analyze_reference_url,
     generate_hosovimo_script,
     get_voice_catalog,
+    refine_style_profile,
     render_cover_thumbnail,
 )
 
 router = APIRouter()
 EPISODES_DIR = STORAGE_ROOT / "hosovimo_episodes"
+STYLES_FILE = STORAGE_ROOT / "hosovimo_styles.json"
+
+
+def _load_styles() -> List[Dict[str, Any]]:
+    if not STYLES_FILE.exists():
+        return []
+    try:
+        raw = json.loads(STYLES_FILE.read_text(encoding="utf-8"))
+        styles = raw if isinstance(raw, list) else raw.get("styles", [])
+        if not isinstance(styles, list):
+            return []
+        return sorted(styles, key=lambda s: (bool(s.get("is_default")), int(s.get("updated_at") or 0)), reverse=True)
+    except Exception:
+        return []
+
+
+def _save_styles(styles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    STYLES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(styles, key=lambda s: (bool(s.get("is_default")), int(s.get("updated_at") or 0)), reverse=True)
+    tmp = STYLES_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"styles": ordered}, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(STYLES_FILE)
+    return ordered
+
+
+def _find_style(style_id: str) -> Optional[Dict[str, Any]]:
+    for st in _load_styles():
+        if st.get("id") == style_id:
+            return st
+    return None
+
+
+def _build_style_from_analysis(analysis: Dict[str, Any], name: Optional[str] = None, make_default: bool = True) -> Dict[str, Any]:
+    dna = analysis.get("style_dna") or {}
+    now = int(time.time())
+    author = (analysis.get("author") or "").strip()
+    title = (analysis.get("title") or "").strip()
+    platform = (analysis.get("platform") or "web").strip()
+    auto_name = (name or "").strip() or (author.lstrip("@") if author else "") or (title[:38] if title else f"Phong cách {platform.upper()}")
+    voice_k = dna.get("recommended_voice") if dna.get("recommended_voice") in ("north_male", "north_female") else "north_male"
+    theme_k = dna.get("recommended_theme") if dna.get("recommended_theme") in THEME_CATALOG else "amber_night"
+    return {
+        "id": f"st_{uuid.uuid4().hex[:8]}",
+        "name": auto_name[:60],
+        "is_default": make_default,
+        "source_url": (analysis.get("url") or "").strip(),
+        "platform": platform,
+        "author": author,
+        "title": title,
+        "summary": (dna.get("summary") or "").strip(),
+        "hook_style": (dna.get("hook_style") or "").strip(),
+        "pacing": (dna.get("pacing") or "").strip(),
+        "tone": (dna.get("tone") or "").strip(),
+        "custom_instructions": "",
+        "voice_key": voice_k,
+        "theme_id": theme_k,
+        "frame_style": "tiktok_frame",
+        "brand_name": "",
+        "location_preset": "hanoi_center",
+        "suggested_broll_query": (dna.get("suggested_broll_query") or "").strip(),
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def _upsert_style_from_analysis(analysis: Dict[str, Any], name: Optional[str] = None, make_default: bool = True) -> Dict[str, Any]:
+    styles = _load_styles()
+    src_url = (analysis.get("url") or "").strip()
+    existing = next((s for s in styles if src_url and (s.get("source_url") or "").strip() == src_url), None)
+    fresh = _build_style_from_analysis(analysis, name=name, make_default=make_default)
+    if existing:
+        # Preserve user's customized name, custom_instructions & visual overrides when refreshing an existing pinned URL
+        fresh["id"] = existing["id"]
+        fresh["created_at"] = existing.get("created_at", fresh["created_at"])
+        if existing.get("name"):
+            fresh["name"] = existing["name"]
+        if existing.get("custom_instructions"):
+            fresh["custom_instructions"] = existing["custom_instructions"]
+        for keep_k in ("brand_name", "frame_style", "location_preset"):
+            if existing.get(keep_k):
+                fresh[keep_k] = existing[keep_k]
+        styles = [s for s in styles if s.get("id") != existing["id"]]
+    if make_default:
+        for s in styles:
+            s["is_default"] = False
+        fresh["is_default"] = True
+    elif not any(s.get("is_default") for s in styles):
+        fresh["is_default"] = True
+    styles.insert(0, fresh)
+    _save_styles(styles[:30])
+    return fresh
 
 
 def _ep_path(ep_id: str) -> Path:
@@ -79,18 +171,62 @@ def _load_episode(ep_id: str) -> Dict[str, Any]:
 
 class AnalyzeReferenceRequest(BaseModel):
     url: str = Field(..., min_length=5, max_length=1200)
+    auto_save: bool = Field(default=True)
+    name: Optional[str] = Field(default=None, max_length=60)
 
 
-class GenerateScriptRequest(BaseModel):
-    topic: str = Field(..., min_length=10, max_length=3500)
-    reference_url: str = Field(default="", max_length=1200)
-    reference_style: Optional[Dict[str, Any]] = Field(default=None)
+class StyleProfilePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    is_default: bool = Field(default=True)
+    source_url: str = Field(default="", max_length=1200)
+    platform: str = Field(default="custom", max_length=30)
+    author: str = Field(default="", max_length=80)
+    title: str = Field(default="", max_length=200)
+    summary: str = Field(default="", max_length=600)
+    hook_style: str = Field(default="", max_length=300)
+    pacing: str = Field(default="", max_length=300)
+    tone: str = Field(default="", max_length=300)
+    custom_instructions: str = Field(default="", max_length=1500)
     voice_key: str = Field(default="north_male")
     theme_id: str = Field(default="amber_night")
     frame_style: str = Field(default="tiktok_frame")
     brand_name: str = Field(default="", max_length=40)
-    episode_code: str = Field(default="", max_length=20)
     location_preset: str = Field(default="hanoi_center")
+    suggested_broll_query: str = Field(default="", max_length=120)
+
+
+class StyleUpdatePayload(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    is_default: Optional[bool] = Field(default=None)
+    source_url: Optional[str] = Field(default=None, max_length=1200)
+    summary: Optional[str] = Field(default=None, max_length=600)
+    hook_style: Optional[str] = Field(default=None, max_length=300)
+    pacing: Optional[str] = Field(default=None, max_length=300)
+    tone: Optional[str] = Field(default=None, max_length=300)
+    custom_instructions: Optional[str] = Field(default=None, max_length=1500)
+    voice_key: Optional[str] = Field(default=None)
+    theme_id: Optional[str] = Field(default=None)
+    frame_style: Optional[str] = Field(default=None)
+    brand_name: Optional[str] = Field(default=None, max_length=40)
+    location_preset: Optional[str] = Field(default=None)
+    suggested_broll_query: Optional[str] = Field(default=None, max_length=120)
+
+
+class StyleRefineRequest(BaseModel):
+    feedback: str = Field(..., min_length=3, max_length=1200)
+
+
+class GenerateScriptRequest(BaseModel):
+    topic: str = Field(..., min_length=10, max_length=3500)
+    style_profile_id: Optional[str] = Field(default=None, max_length=40)
+    reference_url: str = Field(default="", max_length=1200)
+    reference_style: Optional[Dict[str, Any]] = Field(default=None)
+    voice_key: Optional[str] = Field(default=None)
+    theme_id: Optional[str] = Field(default=None)
+    frame_style: Optional[str] = Field(default=None)
+    brand_name: str = Field(default="", max_length=40)
+    episode_code: str = Field(default="", max_length=20)
+    location_preset: Optional[str] = Field(default=None)
     broll_query: Optional[str] = Field(default=None, max_length=120)
 
 
@@ -138,11 +274,108 @@ async def get_voice_preview(voice_key: str):
 @router.post("/analyze-reference")
 async def analyze_reference(req: AnalyzeReferenceRequest):
     try:
-        return analyze_reference_url(req.url)
+        res = analyze_reference_url(req.url)
+        if req.auto_save:
+            res["saved_style"] = _upsert_style_from_analysis(res, name=req.name, make_default=True)
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/styles")
+async def list_styles():
+    return {"styles": _load_styles()}
+
+
+@router.post("/styles")
+async def create_style(req: StyleProfilePayload):
+    styles = _load_styles()
+    now = int(time.time())
+    voice_k = req.voice_key if req.voice_key in ("north_male", "north_female") else "north_male"
+    theme_k = req.theme_id if req.theme_id in THEME_CATALOG else "amber_night"
+    frame_k = req.frame_style if req.frame_style in ("tiktok_frame", "minimal_clean") else "tiktok_frame"
+    loc_k = req.location_preset if req.location_preset in LOCATION_PRESETS else "hanoi_center"
+    item = {
+        "id": f"st_{uuid.uuid4().hex[:8]}",
+        "name": req.name.strip(),
+        "is_default": bool(req.is_default),
+        "source_url": req.source_url.strip(),
+        "platform": req.platform.strip() or "custom",
+        "author": req.author.strip(),
+        "title": req.title.strip(),
+        "summary": req.summary.strip(),
+        "hook_style": req.hook_style.strip(),
+        "pacing": req.pacing.strip(),
+        "tone": req.tone.strip(),
+        "custom_instructions": req.custom_instructions.strip(),
+        "voice_key": voice_k,
+        "theme_id": theme_k,
+        "frame_style": frame_k,
+        "brand_name": req.brand_name.strip(),
+        "location_preset": loc_k,
+        "suggested_broll_query": req.suggested_broll_query.strip(),
+        "created_at": now,
+        "updated_at": now,
+    }
+    if item["is_default"] or not any(s.get("is_default") for s in styles):
+        for s in styles:
+            s["is_default"] = False
+        item["is_default"] = True
+    styles.insert(0, item)
+    _save_styles(styles[:30])
+    return item
+
+
+@router.put("/styles/{style_id}")
+async def update_style(style_id: str, req: StyleUpdatePayload):
+    styles = _load_styles()
+    target = next((s for s in styles if s.get("id") == style_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+    patch = req.model_dump(exclude_none=True)
+    if "voice_key" in patch and patch["voice_key"] not in ("north_male", "north_female"):
+        patch.pop("voice_key")
+    if "theme_id" in patch and patch["theme_id"] not in THEME_CATALOG:
+        patch.pop("theme_id")
+    if "frame_style" in patch and patch["frame_style"] not in ("tiktok_frame", "minimal_clean"):
+        patch.pop("frame_style")
+    if "location_preset" in patch and patch["location_preset"] not in LOCATION_PRESETS:
+        patch.pop("location_preset")
+    if patch.get("is_default") is True:
+        for s in styles:
+            s["is_default"] = False
+    for k, v in patch.items():
+        target[k] = v.strip() if isinstance(v, str) else v
+    target["updated_at"] = int(time.time())
+    _save_styles(styles)
+    return target
+
+
+@router.post("/styles/{style_id}/refine")
+async def refine_style(style_id: str, req: StyleRefineRequest):
+    styles = _load_styles()
+    idx = next((i for i, s in enumerate(styles) if s.get("id") == style_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+    refined = refine_style_profile(styles[idx], req.feedback)
+    refined["updated_at"] = int(time.time())
+    styles[idx] = refined
+    _save_styles(styles)
+    return refined
+
+
+@router.delete("/styles/{style_id}")
+async def delete_style(style_id: str):
+    styles = _load_styles()
+    remaining = [s for s in styles if s.get("id") != style_id]
+    if len(remaining) == len(styles):
+        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+    if remaining and not any(s.get("is_default") for s in remaining):
+        remaining[0]["is_default"] = True
+    _save_styles(remaining)
+    return {"deleted": style_id, "styles": _load_styles()}
 
 
 @router.get("/episodes")
@@ -160,6 +393,8 @@ async def list_episodes():
                 "voice_key": d.get("voice_key", "north_male"),
                 "theme_id": d.get("theme_id", "amber_night"),
                 "frame_style": d.get("frame_style", "tiktok_frame"),
+                "style_profile_id": d.get("style_profile_id", ""),
+                "style_profile_name": d.get("style_profile_name", ""),
                 "status": d.get("status", "DRAFT"),
                 "progress": d.get("progress", 0),
                 "step_message": d.get("step_message", ""),
@@ -175,23 +410,32 @@ async def list_episodes():
 
 @router.post("/generate-script")
 async def create_script(req: GenerateScriptRequest):
+    style_prof = _find_style(req.style_profile_id) if req.style_profile_id else None
+    resolved_voice = req.voice_key or (style_prof.get("voice_key") if style_prof else None) or "north_male"
+    resolved_theme = req.theme_id or (style_prof.get("theme_id") if style_prof else None) or "amber_night"
+    resolved_frame = req.frame_style or (style_prof.get("frame_style") if style_prof else None) or "tiktok_frame"
+    resolved_brand = req.brand_name.strip() or (style_prof.get("brand_name", "") if style_prof else "")
+    resolved_loc = req.location_preset or (style_prof.get("location_preset") if style_prof else None) or "hanoi_center"
     try:
         data = generate_hosovimo_script(
             topic=req.topic.strip(),
-            brand_name=req.brand_name.strip(),
+            brand_name=resolved_brand,
             episode_code=req.episode_code.strip(),
-            location_preset=req.location_preset,
+            location_preset=resolved_loc,
             reference_url=req.reference_url.strip(),
             reference_style=req.reference_style,
-            voice_key=req.voice_key,
-            theme_id=req.theme_id,
-            frame_style=req.frame_style,
+            voice_key=resolved_voice,
+            theme_id=resolved_theme,
+            frame_style=resolved_frame,
+            style_profile=style_prof,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
     if req.broll_query:
         data["broll_query"] = req.broll_query.strip()
+    elif style_prof and style_prof.get("suggested_broll_query") and not data.get("broll_query"):
+        data["broll_query"] = style_prof["suggested_broll_query"]
 
     ep_id = uuid.uuid4().hex[:10]
     ep = {
@@ -226,7 +470,7 @@ async def update_episode(ep_id: str, payload: Dict[str, Any]):
         "title", "brand_name", "episode_code", "location_preset",
         "custom_lat", "custom_lon", "broll_query", "tiktok_caption",
         "pinned_comment", "cover", "scenes", "voice_key", "theme_id",
-        "frame_style", "reference_url", "reference_style",
+        "frame_style", "reference_url", "reference_style", "style_profile_id", "style_profile_name",
     )
     for k in allowed:
         if k in payload:
