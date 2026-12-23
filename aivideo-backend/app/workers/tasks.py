@@ -1257,12 +1257,14 @@ def render_hosovimo_episode_task(self, ep_id: str, fps: int = 30):
         video_url, thumb_url = render_hosovimo_episode(ep, fps=fps, on_progress=on_progress)
         ep["status"] = "COMPLETED"
         ep["progress"] = 100
-        ep["step_message"] = "Đã xuất xong MP4 + ảnh bìa 3:4!"
+        secs = ep.get("render_seconds")
+        prov = (ep.get("tts_provider") or "").split(":")[0]
+        ep["step_message"] = f"Đã xuất xong MP4 ({secs}s · {prov})!" if secs else "Đã xuất xong MP4 + ảnh bìa!"
         ep["video_url"] = video_url
         ep["thumb_url"] = thumb_url
         ep["error"] = None
         _save_episode(ep)
-        return {"id": ep_id, "status": "COMPLETED", "video_url": video_url, "thumb_url": thumb_url}
+        return {"id": ep_id, "status": "COMPLETED", "video_url": video_url, "thumb_url": thumb_url, "tts_provider": ep.get("tts_provider"), "render_seconds": secs}
     except Exception as exc:
         logger.error(f"[HSVM] Render failed for {ep_id}: {exc}", exc_info=True)
         ep["status"] = "FAILED"

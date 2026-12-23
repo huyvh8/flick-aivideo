@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import wave
@@ -35,7 +36,7 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 W, H = 1080, 1920
-SR = 48000
+SR = 24000
 
 # Signature HỒ SƠ VĨ MÔ Brand Palette
 C_BG_DARK = (11, 16, 24)      # #0B1018
@@ -63,11 +64,16 @@ DEFAULT_VOICES: Dict[str, Dict[str, Any]] = {
         "label": "Nam Miền Bắc (Hà Nội)",
         "desc": "Ấm áp, sắc bén, kể chuyện cuốn",
         "voice_id": "voice_sfvz876qgbj2",
+        "prebuilt_voice": "Orus",
         "edge_voice": "vi-VN-NamMinhNeural",
         "speed": 1.07,
         "style": (
             "Giọng nam miền Bắc Hà Nội ấm áp, thân thiện, thông minh, sắc bén như host "
             "phân tích kể chuyện; nhịp tự nhiên, nhấn rõ các con số, tuyệt đối giữ chất giọng Bắc chuẩn."
+        ),
+        "style_en": (
+            "Narrate in a warm, sharp, engaging Northern Vietnamese (Hanoi) male documentary host voice "
+            "with natural brisk pacing and clear emphasis on numbers"
         ),
         "preview_file": "voice_preview_north_male.mp3",
     },
@@ -76,11 +82,16 @@ DEFAULT_VOICES: Dict[str, Dict[str, Any]] = {
         "label": "Nữ Miền Bắc (Hà Nội)",
         "desc": "Trong trẻo, rõ chữ, truyền cảm",
         "voice_id": "voice_dmvvt0jlrneo",
+        "prebuilt_voice": "Kore",
         "edge_voice": "vi-VN-HoaiMyNeural",
         "speed": 1.06,
         "style": (
             "Giọng nữ miền Bắc Hà Nội trong trẻo, tự tin, gần gũi và lôi cuốn như biên tập viên "
             "kể chuyện TikTok; nhịp gãy gọn, nhấn rõ số liệu, tuyệt đối giữ 100% chất giọng Bắc Hà Nội chuẩn."
+        ),
+        "style_en": (
+            "Narrate in a clear, warm, confident Northern Vietnamese (Hanoi) female storytelling host voice "
+            "with crisp articulation and engaging rhythm"
         ),
         "preview_file": "voice_preview_north_female.mp3",
     },
@@ -469,8 +480,8 @@ def fetch_esri_satellite(lat: float, lon: float, out_jpg: Path, z: int = 17, cac
     return out_jpg
 
 
-def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 12, max_sec: float = 7.0) -> List[Path]:
-    """Download Pixabay B-roll in streamed chunks and return disk JPEG paths (zero-RAM streaming, prevents OOM!)."""
+def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 8, max_sec: float = 5.5) -> List[Path]:
+    """Download lightweight Pixabay B-roll and extract 720x1280 JPEG frames into fast work_dir."""
     pb_key = settings.PIXABAY_API_KEY
     mp4_path = work_dir / "broll_src.mp4"
     ff_threads = os.getenv("FFMPEG_THREADS", "1")
@@ -481,16 +492,16 @@ def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 12, ma
             try:
                 url = f"https://pixabay.com/api/videos/?key={pb_key}&q={urllib.parse.quote(q)}&per_page=8"
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=12) as r:
+                with urllib.request.urlopen(req, timeout=10) as r:
                     hits = json.loads(r.read()).get("hits", [])
                 for hit in hits:
                     if hit.get("duration", 0) >= 5:
                         vids = hit.get("videos") or {}
-                        # Prefer small/medium to keep download & memory footprint tiny
-                        v = vids.get("small") or vids.get("medium") or vids.get("large")
+                        # Prefer tiny/small for sub-10s download & decode on low-CPU VMs
+                        v = vids.get("tiny") or vids.get("small") or vids.get("medium") or vids.get("large")
                         if v and v.get("url"):
                             req2 = urllib.request.Request(v["url"], headers={"User-Agent": "Mozilla/5.0"})
-                            with urllib.request.urlopen(req2, timeout=25) as r2, open(mp4_path, "wb") as wf:
+                            with urllib.request.urlopen(req2, timeout=20) as r2, open(mp4_path, "wb") as wf:
                                 shutil.copyfileobj(r2, wf, 65536)
                             break
                 if mp4_path.exists() and mp4_path.stat().st_size > 10_000:
@@ -502,11 +513,11 @@ def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 12, ma
     if mp4_path.exists() and mp4_path.stat().st_size > 10_000:
         out_pat = str(work_dir / "broll_%04d.jpg")
         vf = (
-            f"fps={fps_out},scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,eq=contrast=1.08:saturation=0.92:brightness=-0.04"
+            f"fps={fps_out},scale=720:1280:force_original_aspect_ratio=increase,"
+            "crop=720:1280,eq=contrast=1.08:saturation=0.92:brightness=-0.04"
         )
         subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-threads", ff_threads, "-t", f"{max_sec:.2f}", "-i", str(mp4_path), "-vf", vf, "-q:v", "4", out_pat],
+            ["ffmpeg", "-y", "-v", "error", "-threads", ff_threads, "-t", f"{max_sec:.2f}", "-i", str(mp4_path), "-vf", vf, "-q:v", "5", out_pat],
             check=False,
         )
         frame_paths = sorted(work_dir.glob("broll_*.jpg"))
@@ -517,25 +528,60 @@ def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 12, ma
     return frame_paths
 
 
-def _synth_voice_block(
+def _save_pcm_or_wav(raw_bytes: bytes, mime_type: str, out_wav: Path) -> None:
+    """Persist RIFF WAV directly or wrap headerless L16 PCM (Gemini 3.1/2.5 TTS) into a valid WAV."""
+    if raw_bytes[:4] == b"RIFF":
+        out_wav.write_bytes(raw_bytes)
+        return
+    mt = (mime_type or "").lower()
+    rate_m = re.search(r"rate=(\d+)", mt)
+    ch_m = re.search(r"channels=(\d+)", mt)
+    sr = int(rate_m.group(1)) if rate_m else 24000
+    ch = int(ch_m.group(1)) if ch_m else 1
+    pcm = raw_bytes[:-1] if (len(raw_bytes) % 2) else raw_bytes
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(ch)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm)
+
+
+def _wav_duration_sec(wav_path: Path) -> float:
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            return wf.getnframes() / float(max(1, wf.getframerate()))
+    except Exception:
+        return 0.0
+
+
+def _synth_full_voiceover(
     text: str,
     out_wav: Path,
     voice_id: Optional[str] = None,
     speed: Optional[float] = None,
     voice_key: str = "north_male",
-) -> None:
-    """Synthesize one <=30s block with locked Northern Hanoi Male or Female voice, with clean fallbacks."""
-    raw_audio = out_wav.with_suffix(".raw")
+) -> str:
+    """Synthesize the ENTIRE episode in ONE atomic 1-shot API call so 100% of the video uses ONE single voice."""
+    t0 = time.monotonic()
+    src_wav = out_wav.with_suffix(".src.wav")
+    src_mp3 = out_wav.with_suffix(".src.mp3")
     gk = settings.GEMINI_API_KEY
     catalog = get_voice_catalog()
     vcfg = catalog.get(voice_key, catalog["north_male"])
     resolved_voice_id = voice_id or vcfg["voice_id"]
+    prebuilt_voice = vcfg.get("prebuilt_voice", "Orus" if voice_key != "north_female" else "Kore")
     resolved_speed = speed if speed is not None else float(vcfg.get("speed", 1.07))
     style = vcfg["style"]
+    style_en = vcfg.get("style_en", "Narrate in a warm, natural Northern Vietnamese (Hanoi) documentary host voice")
     edge_voice = vcfg.get("edge_voice", "vi-VN-NamMinhNeural")
-    ok = False
+    expected_min_dur = max(1.2, len(text.split()) * 0.11)
+
+    src_audio: Optional[Path] = None
+    provider = ""
+
     if gk:
-        for model in ("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"):
+        # Tier 1 & 2: Gemini 3.8 TTS (exact locked Hanoi studio voice_id, 16k output tokens -> full episode 1-shot)
+        for model in ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"):
             payload = {
                 "model": model,
                 "input": [{
@@ -557,114 +603,208 @@ def _synth_voice_block(
                         headers={"x-goog-api-key": gk, "Content-Type": "application/json"},
                         method="POST",
                     )
-                    with urllib.request.urlopen(req, timeout=90) as resp:
+                    with urllib.request.urlopen(req, timeout=110) as resp:
                         body = json.loads(resp.read().decode("utf-8"))
-                        blocks = [
-                            it for st in body.get("steps", []) if st.get("type") == "model_output"
-                            for it in st.get("content", []) if it.get("type") == "audio" and it.get("data")
-                        ]
-                        if blocks:
-                            raw_audio.write_bytes(base64.b64decode(blocks[-1]["data"]))
-                            ok = True
+                    blocks = [
+                        it for st in body.get("steps", []) if st.get("type") == "model_output"
+                        for it in st.get("content", []) if it.get("type") == "audio" and it.get("data")
+                    ]
+                    if blocks:
+                        raw = base64.b64decode(blocks[-1]["data"])
+                        _save_pcm_or_wav(raw, blocks[-1].get("mime_type", "audio/wav"), src_wav)
+                        if _wav_duration_sec(src_wav) >= expected_min_dur:
+                            src_audio = src_wav
+                            provider = f"{model}:{resolved_voice_id}"
                             break
+                        logger.warning("[TTS-1SHOT] %s returned short clip (%.2fs < %.2fs)", model, _wav_duration_sec(src_wav), expected_min_dur)
+                    break
+                except urllib.error.HTTPError as exc:
+                    logger.warning("[TTS-1SHOT] %s HTTP %s (att %d)", model, exc.code, attempt + 1)
+                    if exc.code in (400, 401, 403, 404, 429):
+                        break  # Fast-fail immediately to next quota bucket
+                    time.sleep(1.5)
                 except Exception as exc:
-                    logger.warning("Gemini TTS (%s, att %d) failed: %s", model, attempt + 1, exc)
-                    if "429" in str(exc):
-                        time.sleep(2)
-                    else:
-                        break
-            if ok:
+                    logger.warning("[TTS-1SHOT] %s error (att %d): %s", model, attempt + 1, exc)
+                    if attempt == 0:
+                        time.sleep(1.0)
+            if src_audio:
                 break
 
-    if not ok:
-        # Clean automatic fallback 1: Edge TTS Northern Vietnamese (Male/Female matched)
+    if gk and not src_audio:
+        # Tier 3 & 4: Gemini 3.1 / 2.5 Neural TTS (separate Free Tier quota buckets, natural Hanoi Orus/Kore)
+        for model in ("gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"):
+            payload = {
+                "contents": [{"parts": [{"text": f"{style_en}:\n{text}"}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {
+                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": prebuilt_voice}},
+                    },
+                },
+            }
+            for attempt in range(2):
+                try:
+                    req = urllib.request.Request(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                        headers={"x-goog-api-key": gk, "Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=110) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                    parts = (body.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+                    audio_part = next((p.get("inlineData") for p in parts if (p.get("inlineData") or {}).get("data")), None)
+                    if audio_part:
+                        raw = base64.b64decode(audio_part["data"])
+                        _save_pcm_or_wav(raw, audio_part.get("mimeType", "audio/l16; rate=24000; channels=1"), src_wav)
+                        if _wav_duration_sec(src_wav) >= expected_min_dur:
+                            src_audio = src_wav
+                            provider = f"{model}:{prebuilt_voice}"
+                            break
+                        logger.warning("[TTS-1SHOT] %s returned short clip (%.2fs < %.2fs)", model, _wav_duration_sec(src_wav), expected_min_dur)
+                    break
+                except urllib.error.HTTPError as exc:
+                    logger.warning("[TTS-1SHOT] %s HTTP %s (att %d)", model, exc.code, attempt + 1)
+                    if exc.code in (400, 401, 403, 404, 429):
+                        break
+                    time.sleep(1.5)
+                except Exception as exc:
+                    logger.warning("[TTS-1SHOT] %s error (att %d): %s", model, attempt + 1, exc)
+                    if attempt == 0:
+                        time.sleep(1.0)
+            if src_audio:
+                break
+
+    if not src_audio:
+        # Emergency fallback 1: Edge TTS (strict 6s timeout so datacenter IP blocks fail fast)
         try:
             import edge_tts
 
             async def _run_edge():
                 comm = edge_tts.Communicate(text, voice=edge_voice, rate="+6%")
-                await comm.save(str(raw_audio))
+                await asyncio.wait_for(comm.save(str(src_mp3)), timeout=6.0)
 
             asyncio.run(_run_edge())
-            ok = raw_audio.exists() and raw_audio.stat().st_size > 1000
+            if src_mp3.exists() and src_mp3.stat().st_size > 2000:
+                src_audio = src_mp3
+                provider = f"edge-tts:{edge_voice}"
         except Exception as exc:
-            logger.warning("Edge TTS fallback failed: %s", exc)
+            logger.warning("[TTS-1SHOT] Edge TTS fallback skipped: %s", exc)
 
-    if not ok:
-        # Clean automatic fallback 2: gTTS Vietnamese
+    if not src_audio:
+        # Emergency fallback 2: single full-episode gTTS (still 100% consistent single voice)
         from gtts import gTTS
-        gTTS(text=text, lang="vi").save(str(raw_audio))
+        gTTS(text=text, lang="vi").save(str(src_mp3))
+        src_audio = src_mp3
+        provider = "gtts:vi"
 
+    ff_threads = os.getenv("FFMPEG_THREADS", "1")
     af = (
         "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-45dB:"
-        "stop_periods=-1:stop_duration=0.34:stop_threshold=-44dB,"
+        "stop_periods=-1:stop_duration=0.38:stop_threshold=-44dB,"
         "areverse,silenceremove=start_periods=1:start_silence=0.04:start_threshold=-45dB,areverse,"
         f"atempo={resolved_speed:.3f},"
-        "highpass=f=90,equalizer=f=260:width_type=o:width=1.2:g=-1.5,"
-        "equalizer=f=3200:width_type=o:width=1.4:g=2.0,treble=g=1.2:f=7000,"
+        "highpass=f=85,equalizer=f=260:width_type=o:width=1.2:g=-1.5,"
+        "equalizer=f=3200:width_type=o:width=1.4:g=1.8,"
         "acompressor=threshold=-17dB:ratio=2.0:attack=10:release=120:makeup=1.5dB"
     )
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(raw_audio), "-af", af, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(out_wav)],
+        [
+            "ffmpeg", "-y", "-v", "error", "-threads", ff_threads,
+            "-i", str(src_audio), "-af", af,
+            "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(out_wav),
+        ],
         check=True,
     )
-    if raw_audio.exists():
-        raw_audio.unlink()
-
-
-def _transcribe_block_words(wav_path: Path, text_fallback: str, dur: float) -> List[Dict[str, Any]]:
-    """Per-block word alignment using gemini-transcribe-1, with accurate char-proportional fallback."""
-    gk = settings.GEMINI_API_KEY
-    if gk:
+    for tmp_f in (src_wav, src_mp3):
         try:
-            b64 = base64.b64encode(wav_path.read_bytes()).decode("ascii")
-            payload = {
-                "model": "gemini-transcribe-1",
-                "input": [{
-                    "type": "user_input",
-                    "content": [{"type": "audio", "mime_type": "audio/wav", "data": b64}],
-                }],
-                "generation_config": {"speech_to_text_config": {"enable_word_time_offsets": True, "language_code": "vi-VN"}},
-            }
-            req = urllib.request.Request(
-                "https://generativelanguage.googleapis.com/v1beta/interactions",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"x-goog-api-key": gk, "Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-            out: List[Dict[str, Any]] = []
-            for st in body.get("steps", []):
-                if st.get("type") != "model_output":
-                    continue
-                for c in st.get("content", []):
-                    for ann in c.get("annotations", []):
-                        if ann.get("type") == "word_time_offset":
-                            s0 = float(str(ann.get("start_offset", "0")).rstrip("s") or 0)
-                            s1 = float(str(ann.get("end_offset", "0")).rstrip("s") or s0 + 0.1)
-                            wt = str(ann.get("word", "")).strip()
-                            if wt:
-                                out.append({"text": wt, "start": s0, "end": s1})
-            if len(out) >= max(8, int(len(text_fallback.split()) * 0.5)):
-                return out
-        except Exception as exc:
-            logger.warning("gemini-transcribe-1 fallback (%s): using proportional alignment", exc)
+            tmp_f.unlink(missing_ok=True)
+        except Exception:
+            pass
 
-    # Clean character-proportional alignment fallback
-    tokens = text_fallback.split()
-    if not tokens:
-        return []
-    weights = [max(2, len(t)) + (3 if t.endswith((".", "?", "!")) else (1.5 if t.endswith(",") else 0)) for t in tokens]
-    tot = sum(weights)
-    t_cur = 0.05
-    usable = max(0.5, dur - 0.12)
-    res = []
-    for tok, wt in zip(tokens, weights):
-        dt = usable * (wt / tot)
-        res.append({"text": tok, "start": round(t_cur, 3), "end": round(t_cur + dt, 3)})
-        t_cur += dt
-    return res
+    logger.info(
+        "[TTS-1SHOT] voice=%s provider=%s dur=%.2fs elapsed=%.1fs",
+        voice_key, provider, _wav_duration_sec(out_wav), time.monotonic() - t0,
+    )
+    return provider
+
+
+def _align_episode_words_and_scenes(
+    scenes: List[Dict[str, Any]],
+    vo_mono: np.ndarray,
+    total_vo_dur: float,
+) -> Tuple[List[Dict[str, Any]], List[Tuple[float, float]]]:
+    """Snap scene boundaries to real 20ms RMS narrator pauses and build crisp per-word timings."""
+    n_sc = len(scenes)
+    if n_sc == 0:
+        return [], []
+    if n_sc == 1:
+        boundaries = [0.0, float(total_vo_dur)]
+    else:
+        def _scene_weight(sc: Dict[str, Any]) -> float:
+            toks = str(sc.get("narration", "")).split()
+            if not toks:
+                return 8.0
+            return sum(
+                max(2.0, len(t)) + (3.5 if t.endswith((".", "?", "!")) else (1.8 if t.endswith(",") else 0.0))
+                for t in toks
+            )
+
+        weights = [_scene_weight(s) for s in scenes]
+        tot_w = max(1.0, sum(weights))
+        cum = 0.0
+        exp_cuts: List[float] = []
+        for wt in weights[:-1]:
+            cum += wt
+            exp_cuts.append(total_vo_dur * (cum / tot_w))
+
+        # 20ms RMS energy envelope to locate natural breath/sentence pauses
+        hop = max(1, int(SR * 0.02))
+        n_env = max(1, len(vo_mono) // hop)
+        trimmed = vo_mono[: n_env * hop].reshape(n_env, hop)
+        rms = np.sqrt(np.mean(trimmed * trimmed, axis=1) + 1e-10)
+        med_rms = float(np.median(rms)) if len(rms) else 0.05
+
+        boundaries = [0.0]
+        min_seg = min(1.2, total_vo_dur / max(2, n_sc * 2))
+        for idx, t_exp in enumerate(exp_cuts):
+            lo = max(boundaries[-1] + min_seg, t_exp - 0.85)
+            hi = min(total_vo_dur - (n_sc - 1 - idx) * min_seg, t_exp + 0.85)
+            if hi <= lo or len(rms) < 4:
+                boundaries.append(round(max(boundaries[-1] + 0.1, min(total_vo_dur - 0.1, t_exp)), 3))
+                continue
+            i0 = max(0, int(lo / 0.02))
+            i1 = min(len(rms) - 1, int(hi / 0.02))
+            sl = rms[i0 : i1 + 1]
+            # Prefer deep silence close to expected cut time
+            rel_t = (np.arange(len(sl)) + i0) * 0.02
+            score = sl + np.abs(rel_t - t_exp) * (med_rms * 0.18)
+            best_i = i0 + int(np.argmin(score))
+            t_snap = float(best_i * 0.02)
+            boundaries.append(round(max(lo, min(hi, t_snap)), 3))
+        boundaries.append(float(total_vo_dur))
+
+    scene_windows: List[Tuple[float, float]] = [
+        (boundaries[i], boundaries[i + 1]) for i in range(n_sc)
+    ]
+    all_words: List[Dict[str, Any]] = []
+    for sc, (s0, s1) in zip(scenes, scene_windows):
+        tokens = str(sc.get("narration", "")).split()
+        if not tokens:
+            continue
+        w_wts = [
+            max(2.0, len(t)) + (3.2 if t.endswith((".", "?", "!")) else (1.5 if t.endswith(",") else 0.0))
+            for t in tokens
+        ]
+        tot_wt = max(1.0, sum(w_wts))
+        pad = min(0.04, max(0.0, (s1 - s0) * 0.05))
+        t_cur = s0 + pad
+        usable = max(0.25, (s1 - s0) - 2 * pad)
+        for tok, wt in zip(tokens, w_wts):
+            dt = usable * (wt / tot_wt)
+            all_words.append({"text": tok, "start": round(t_cur, 3), "end": round(t_cur + dt, 3)})
+            t_cur += dt
+    return all_words, scene_windows
 
 
 def _make_sfx(kind: str) -> np.ndarray:
@@ -694,36 +834,72 @@ def _make_sfx(kind: str) -> np.ndarray:
     return np.stack([sig, sig], axis=1)
 
 
-def _mix_master_audio(vo_wav: Path, sfx_events: List[Tuple[float, str, float]], total_dur: float, out_wav: Path, work_dir: Path) -> None:
-    n_tot = int(round(total_dur * SR))
-
-    def load_stereo(p: Path, af: Optional[str] = None) -> np.ndarray:
-        tmp = work_dir / "tmp_st.wav"
-        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(p)]
-        if af:
-            cmd += ["-af", af]
-        cmd += ["-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", str(tmp)]
-        subprocess.run(cmd, check=True)
-        with wave.open(str(tmp), "rb") as wf:
+def _load_cached_bgm_stereo(work_dir: Path) -> Optional[np.ndarray]:
+    """Decode & lowpass BGM_MP3 once into STORAGE_ROOT cache for instant sub-10ms loads."""
+    if not BGM_MP3.exists():
+        return None
+    cache_wav = STORAGE_ROOT / f"bgm_{SR}.wav"
+    if not cache_wav.exists() or cache_wav.stat().st_size < 40_000:
+        try:
+            cache_wav.parent.mkdir(parents=True, exist_ok=True)
+            tmp_w = work_dir / f"bgm_{SR}.tmp.wav"
+            ff_threads = os.getenv("FFMPEG_THREADS", "1")
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-v", "error", "-threads", ff_threads,
+                    "-i", str(BGM_MP3), "-af", "lowpass=f=3600",
+                    "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", str(tmp_w),
+                ],
+                check=True,
+            )
+            shutil.copyfile(tmp_w, cache_wav.with_suffix(".staging.wav"))
+            cache_wav.with_suffix(".staging.wav").replace(cache_wav)
+            tmp_w.unlink(missing_ok=True)
+        except Exception as exc:
+            logger.warning("BGM cache build warn: %s", exc)
+            return None
+    try:
+        with wave.open(str(cache_wav), "rb") as wf:
             arr = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
         return arr.reshape(-1, 2)
+    except Exception:
+        return None
 
+
+def _mix_master_audio(
+    vo_source: Union[Path, np.ndarray],
+    sfx_events: List[Tuple[float, str, float]],
+    total_dur: float,
+    out_wav: Path,
+    work_dir: Path,
+) -> None:
+    """Pure-NumPy 24kHz broadcast loudness mix (-13.2 LUFS target + soft limiter) in ~0.3s."""
+    n_tot = int(round(total_dur * SR))
     mix = np.zeros((n_tot, 2), dtype=np.float32)
-    vo = load_stereo(vo_wav)
+
+    if isinstance(vo_source, np.ndarray):
+        vo_arr = vo_source.astype(np.float32, copy=False)
+        vo = np.stack([vo_arr, vo_arr], axis=1) if vo_arr.ndim == 1 else vo_arr[:, :2]
+    else:
+        with wave.open(str(vo_source), "rb") as wf:
+            ch = wf.getnchannels()
+            arr = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        vo = np.stack([arr, arr], axis=1) if ch == 1 else arr.reshape(-1, ch)[:, :2]
+
     n_vo = min(len(vo), n_tot)
-    mix[:n_vo] += vo[:n_vo] * 1.0
+    mix[:n_vo] += vo[:n_vo]
 
     # Loop investigative BGM gently ducked under narrator
-    if BGM_MP3.exists():
-        bgm = load_stereo(BGM_MP3, "lowpass=f=3600")
-        if len(bgm) > 0:
-            reps = int(math.ceil(n_tot / len(bgm))) + 1
-            bgm_full = np.tile(bgm, (reps, 1))[:n_tot]
-            fade_n = min(int(SR * 1.8), n_tot // 4)
-            env = np.ones(n_tot, dtype=np.float32) * 0.145
-            env[:int(SR * 0.6)] = np.linspace(0.02, 0.145, int(SR * 0.6))
-            env[-fade_n:] = np.linspace(0.145, 0.0, fade_n)
-            mix += bgm_full * env[:, None]
+    bgm = _load_cached_bgm_stereo(work_dir)
+    if bgm is not None and len(bgm) > 0:
+        reps = int(math.ceil(n_tot / len(bgm))) + 1
+        bgm_full = np.tile(bgm, (reps, 1))[:n_tot]
+        fade_n = min(int(SR * 1.8), max(1, n_tot // 4))
+        in_n = min(int(SR * 0.6), max(1, n_tot // 6))
+        env = np.full(n_tot, 0.145, dtype=np.float32)
+        env[:in_n] = np.linspace(0.02, 0.145, in_n, dtype=np.float32)
+        env[-fade_n:] = np.linspace(0.145, 0.0, fade_n, dtype=np.float32)
+        mix += bgm_full * env[:, None]
 
     # Overlay transition SFX
     for ts, kind, gain in sfx_events:
@@ -733,26 +909,29 @@ def _mix_master_audio(vo_wav: Path, sfx_events: List[Tuple[float, str, float]], 
             end = min(n_tot, idx + len(sfx))
             mix[idx:end] += sfx[: end - idx]
 
-    raw_mix = work_dir / "raw_mix.wav"
-    with wave.open(str(raw_mix), "wb") as wf:
+    # Pure-NumPy broadcast loudness target (~-13.2 LUFS) + smooth -1.2 dBTP soft limiter
+    mono = 0.5 * (mix[:, 0] + mix[:, 1])
+    active = mono[np.abs(mono) > 0.015]
+    rms = float(np.sqrt(np.mean(active * active))) if len(active) > SR // 4 else float(np.sqrt(np.mean(mono * mono) + 1e-9))
+    if rms > 1e-4:
+        gain = min(3.2, max(0.35, 0.215 / rms))
+        mix *= gain
+
+    knee, ceil = 0.72, 0.87
+    mag = np.abs(mix)
+    over = mag > knee
+    if np.any(over):
+        span = ceil - knee
+        mix[over] = np.sign(mix[over]) * (knee + span * np.tanh((mag[over] - knee) / span))
+
+    with wave.open(str(out_wav), "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(SR)
-        wf.writeframes((np.clip(mix, -0.98, 0.98) * 32767.0).astype(np.int16).tobytes())
+        wf.writeframes((np.clip(mix, -0.95, 0.95) * 32767.0).astype(np.int16).tobytes())
 
     del mix, vo
     gc.collect()
-
-    # Broadcast loudness normalization (-13.2 LUFS)
-    ff_threads = os.getenv("FFMPEG_THREADS", "1")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error", "-threads", ff_threads, "-i", str(raw_mix),
-            "-af", "loudnorm=I=-13.2:TP=-1.2:LRA=6",
-            "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", str(out_wav),
-        ],
-        check=True,
-    )
 
 
 def build_subtitle_chunks(words: List[Dict[str, Any]], max_words: int = 6) -> List[Dict[str, Any]]:
@@ -1060,6 +1239,8 @@ def render_single_scene_frame(
                     else:
                         with Image.open(item) as bim:
                             loaded = bim.convert("RGB")
+                            if loaded.size != (W, H):
+                                loaded = loaded.resize((W, H), Image.Resampling.BILINEAR)
                         if broll_cache is not None:
                             broll_cache["idx"] = b_idx
                             broll_cache["img"] = loaded
@@ -1336,14 +1517,26 @@ def render_single_scene_frame(
     return fr
 
 
+def _pick_fast_workdir(ep_id: str) -> Path:
+    """Prefer RAM-backed /dev/shm when >=100 MiB is free to eliminate HDD I/O contention."""
+    shm = Path("/dev/shm")
+    try:
+        if shm.is_dir() and os.access(shm, os.W_OK) and shutil.disk_usage(shm).free > 100 * 1024 * 1024:
+            return Path(tempfile.mkdtemp(prefix=f"hsvm_{ep_id}_", dir=str(shm)))
+    except Exception:
+        pass
+    return Path(tempfile.mkdtemp(prefix=f"hsvm_{ep_id}_"))
+
+
 def render_hosovimo_episode(
     episode: Dict[str, Any],
-    fps: int = 30,
+    fps: int = 24,
     on_progress: Optional[Callable[[int, str], None]] = None,
 ) -> Tuple[str, str]:
-    """Full end-to-end HỒ SƠ VĨ MÔ episode renderer -> (video_url, thumb_url)."""
+    """Full end-to-end AI Video Studio episode renderer -> (video_url, thumb_url)."""
+    t_render0 = time.monotonic()
     ep_id = episode["id"]
-    work_dir = Path(tempfile.mkdtemp(prefix=f"hsvm_{ep_id}_"))
+    work_dir = _pick_fast_workdir(ep_id)
     STORAGE_ROOT.mkdir(parents=True, exist_ok=True)
     out_mp4 = STORAGE_ROOT / f"hsvm_{ep_id}.mp4"
     out_thumb = STORAGE_ROOT / f"hsvm_{ep_id}_thumb.jpg"
@@ -1352,222 +1545,206 @@ def render_hosovimo_episode(
         if on_progress:
             on_progress(p, msg)
 
-    prog(6, "Tải bản đồ vệ tinh Esri thật...")
-    loc_key = episode.get("location_preset") or "hanoi_center"
-    loc_cfg = dict(LOCATION_PRESETS.get(loc_key, LOCATION_PRESETS["hanoi_center"]))
-    has_custom_loc = bool(episode.get("custom_lat") and episode.get("custom_lon"))
-    if has_custom_loc:
-        loc_cfg["lat"] = float(episode["custom_lat"])
-        loc_cfg["lon"] = float(episode["custom_lon"])
-    sat_jpg = fetch_esri_satellite(loc_cfg["lat"], loc_cfg["lon"], work_dir / "sat.jpg", cache_key=None if has_custom_loc else loc_key)
-    sat_img: Optional[Image.Image] = Image.open(sat_jpg).convert("RGB")
-
-    prog(12, "Tải & tách khung B-roll 1080p Pixabay (chế độ tiết kiệm RAM)...")
-    broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=12, max_sec=7.0)
-
-    voice_key = episode.get("voice_key") or "north_male"
-    v_catalog = get_voice_catalog()
-    v_meta = v_catalog.get(voice_key, v_catalog["north_male"])
-    prog(18, f"Thu âm giọng {v_meta['label']} (khối 1/3)...")
-    scenes = episode.get("scenes") or []
-    assert len(scenes) >= 3, "Cần tối thiểu 3 cảnh để dựng video."
-
-    # Group scenes evenly into 2 voice blocks (cuts TTS API quota by 33% while keeping zero accent drift!)
-    n_sc = len(scenes)
-    mid = max(1, n_sc // 2)
-    groups = [scenes[:mid], scenes[mid:]]
-    gap_sec = 0.16
-    gap = np.zeros(int(SR * gap_sec), dtype=np.float32)
-    vo_chunks = []
-    all_words: List[Dict[str, Any]] = []
-    scene_windows: List[Tuple[float, float]] = []
-    cur_t = 0.0
-
-    for gi, grp in enumerate(groups):
-        if not grp:
-            continue
-        prog(18 + gi * 8, f"Thu âm & đồng bộ phụ đề giọng {v_meta['label']} (khối {gi + 1}/{len(groups)})...")
-        grp_text = " ".join(str(s.get("narration", "")).strip() for s in grp)
-        bw = work_dir / f"vo_blk_{gi}.wav"
-        _synth_voice_block(grp_text, bw, voice_key=voice_key)
-        with wave.open(str(bw), "rb") as wf:
-            arr = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-        bdur = len(arr) / SR
-        bwords = _transcribe_block_words(bw, grp_text, bdur)
-        for w in bwords:
-            all_words.append({"text": w["text"], "start": round(w["start"] + cur_t, 3), "end": round(w["end"] + cur_t, 3)})
-
-        # Split block duration proportionally across scenes inside this block
-        sc_lens = [max(10, len(str(s.get("narration", "")))) for s in grp]
-        tot_len = sum(sc_lens)
-        t_sc = cur_t
-        for s_len in sc_lens:
-            dt = bdur * (s_len / tot_len)
-            scene_windows.append((t_sc, t_sc + dt))
-            t_sc += dt
-
-        vo_chunks.append(arr)
-        cur_t += bdur
-        if gi < len(groups) - 1:
-            vo_chunks.append(gap)
-            cur_t += gap_sec
-
-    vo_full = work_dir / "vo_full.wav"
-    full_audio = np.concatenate(vo_chunks)
-    with wave.open(str(vo_full), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(SR)
-        wf.writeframes((np.clip(full_audio, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes())
-
-    total_dur = max(cur_t + 0.9, scene_windows[-1][1] + 0.8)
-    scene_windows[-1] = (scene_windows[-1][0], total_dur)
-    sub_chunks = build_subtitle_chunks(all_words, max_words=6)
-
-    prog(42, "Tạo ảnh bìa 3:4 & trộn nhạc nền điều tra + SFX chuẩn -13,2 LUFS...")
-    render_cover_thumbnail(episode, out_thumb)
-
-    sfx_events: List[Tuple[float, str, float]] = [(0.05, "radar_ping", 0.55), (2.35, "whip", 0.68), (2.42, "boom", 0.54)]
-    for si in range(1, len(scene_windows)):
-        st = scene_windows[si][0]
-        sfx_events.append((max(0.0, st - 0.04), "whip", 0.65))
-        if si % 2 == 0:
-            sfx_events.append((st + 0.25, "pop", 0.45))
-    master_wav = work_dir / "master.wav"
-    _mix_master_audio(vo_full, sfx_events, total_dur, master_wav, work_dir)
-
-    out_fps = min(30, max(24, int(fps or 24)))
-    out_w, out_h = 720, 1280  # Crisp TikTok HD 9:16 -> 2.25x faster & 25x less disk I/O on small VMs
-    prog(50, f"Đang dựng video HD 720×1280 @ {out_fps} FPS...")
-    fonts = _load_fonts()
-    theme = _get_theme(episode)
-    frame_style = episode.get("frame_style") or "tiktok_frame"
-    base_canvas = build_midnight_radar_canvas(theme)
-    needed_props = {"compass", "vault", "signpost"}
-    for sc in scenes:
-        if sc.get("prop"):
-            needed_props.add(sc["prop"])
-        if sc.get("prop2"):
-            needed_props.add(sc["prop2"])
-    props_cache = {pid: load_sticker_prop(pid, 500) for pid in needed_props}
-    broll_cache: Dict[str, Any] = {"idx": -1, "img": None}
-    brand = episode.get("brand_name") or ""
-    pipe_fps = 12  # Smooth 12Hz motion graphics upsampled cleanly to 24/30fps MP4
-    total_frames = int(round(total_dur * pipe_fps))
-    ff_threads = os.getenv("FFMPEG_THREADS", "1")
-    tmp_mp4 = STORAGE_ROOT / f"hsvm_{ep_id}.tmp.mp4"
-
-    cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-f", "rawvideo", "-vcodec", "rawvideo",
-        "-s", f"{out_w}x{out_h}", "-pix_fmt", "rgb24", "-r", str(pipe_fps),
-        "-i", "-", "-i", str(master_wav),
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-r", str(out_fps),
-        "-maxrate", "2800k", "-bufsize", "5600k",
-        "-x264-params", f"rc-lookahead=6:ref=1:bframes=0:threads={ff_threads}",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        "-c:a", "aac", "-b:a", "160k", "-ar", str(SR),
-        "-shortest", str(tmp_mp4),
-    ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    assert proc.stdin is not None
-
-    def _active_sub_state(t_now: float) -> Tuple[int, int]:
-        for ci, ch in enumerate(sub_chunks):
-            if ch["start"] <= t_now <= ch["end"]:
-                for wi, w in enumerate(ch["words"]):
-                    if w["start"] - 0.04 <= t_now <= w["end"] + 0.08:
-                        return ci, wi
-                return ci, -1
-        return -1, -1
-
-    trans_dur = 0.20
-    last_pct = 50
-    step_stride = max(1, int(round(pipe_fps / 10.0)))
-    last_raw: Optional[bytes] = None
-    last_key: Optional[Tuple[Any, ...]] = None
-    settled_scene: Dict[str, Any] = {"idx": -1, "img": None}
-    _PASTE_CACHE.clear()
-
-    for fi in range(total_frames):
-        gt = fi / pipe_fps
-        s_idx = len(scene_windows) - 1
-        for i, (w0, w1) in enumerate(scene_windows):
-            if w0 <= gt < w1:
-                s_idx = i
-                break
-        w0, w1 = scene_windows[s_idx]
-        lt = gt - w0
-        sc = scenes[s_idx]
-
-        # Free Scene-1 satellite/B-roll memory once we move past Scene 1
-        if s_idx > 0 and (sat_img is not None or broll_cache.get("img") is not None):
-            sat_img = None
-            broll_cache["img"] = None
-            broll_cache["idx"] = -1
-
-        tpl = sc.get("template") or "dossier_card"
-        sub_st = _active_sub_state(gt)
-        settle_t = 999.0 if tpl == "satellite_broll" else (4.2 if tpl == "balance_scale" else 3.4)
-        is_dynamic = (s_idx > 0 and lt < trans_dur) or lt < settle_t
-        if is_dynamic:
-            frame_key: Tuple[Any, ...] = (s_idx, fi // step_stride, sub_st)
-        else:
-            # Settled hold tail: redraw chrome+sub onto cached scene only when word changes or every ~0.5s
-            frame_key = (s_idx, "hold", sub_st, fi // max(step_stride, int(pipe_fps * 0.5)))
-
-        if last_raw is None or frame_key != last_key:
-            if not is_dynamic and settled_scene["idx"] == s_idx and settled_scene["img"] is not None:
-                fr = settled_scene["img"].copy()
-            else:
-                fr = render_single_scene_frame(
-                    sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
-                    broll_cache=broll_cache, broll_fps=12,
-                )
-                if s_idx > 0 and lt < trans_dur:
-                    tp = lt / trans_dur
-                    fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
-                elif not is_dynamic:
-                    settled_scene["idx"] = s_idx
-                    settled_scene["img"] = fr.copy()
-
-            _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts, theme=theme, frame_style=frame_style)
-            _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"], accent=theme["accent"])
-            small = fr.resize((out_w, out_h), Image.Resampling.BILINEAR)
-            last_raw = small.tobytes() if small.mode == "RGB" else small.convert("RGB").tobytes()
-            last_key = frame_key
-            del fr, small
-
-        proc.stdin.write(last_raw)
-
-        if fi % 200 == 199:
-            gc.collect()
-
-        pct = 50 + int(47 * (fi / max(1, total_frames)))
-        if pct >= last_pct + 4:
-            last_pct = pct
-            prog(pct, f"Đang dựng hình {fi}/{total_frames} khung ({pct}%)...")
-
-    settled_scene["img"] = None
-    last_raw = None
-    _PASTE_CACHE.clear()
-    proc.stdin.close()
-    rc = proc.wait()
-    if rc != 0:
-        tmp_mp4.unlink(missing_ok=True)
-        raise RuntimeError(f"FFmpeg encode failed with code {rc}")
-    tmp_mp4.replace(out_mp4)
-
-    # Clean temp scratch directory & release memory
     try:
-        shutil.rmtree(work_dir, ignore_errors=True)
-    except Exception:
-        pass
-    gc.collect()
+        prog(6, "Tải bản đồ vệ tinh Esri thật...")
+        loc_key = episode.get("location_preset") or "hanoi_center"
+        loc_cfg = dict(LOCATION_PRESETS.get(loc_key, LOCATION_PRESETS["hanoi_center"]))
+        has_custom_loc = bool(episode.get("custom_lat") and episode.get("custom_lon"))
+        if has_custom_loc:
+            loc_cfg["lat"] = float(episode["custom_lat"])
+            loc_cfg["lon"] = float(episode["custom_lon"])
+        sat_jpg = fetch_esri_satellite(loc_cfg["lat"], loc_cfg["lon"], work_dir / "sat.jpg", cache_key=None if has_custom_loc else loc_key)
+        sat_img: Optional[Image.Image] = Image.open(sat_jpg).convert("RGB")
 
+        prog(12, "Tải & tách khung B-roll HD Pixabay...")
+        broll_fps = 8
+        broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=broll_fps, max_sec=5.5)
+
+        voice_key = episode.get("voice_key") or "north_male"
+        v_catalog = get_voice_catalog()
+        v_meta = v_catalog.get(voice_key, v_catalog["north_male"])
+        scenes = episode.get("scenes") or []
+        assert len(scenes) >= 3, "Cần tối thiểu 3 cảnh để dựng video."
+
+        prog(20, f"Thu âm 1-shot đồng nhất giọng {v_meta['label']}...")
+        full_narration = " ".join(str(s.get("narration", "")).strip() for s in scenes if str(s.get("narration", "")).strip())
+        vo_full = work_dir / "vo_full.wav"
+        tts_provider = _synth_full_voiceover(full_narration, vo_full, voice_key=voice_key)
+        episode["tts_provider"] = tts_provider
+
+        with wave.open(str(vo_full), "rb") as wf:
+            full_audio = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        vo_dur = len(full_audio) / float(SR)
+
+        prog(34, "Đồng bộ nhịp thở giọng đọc & chia khung cảnh...")
+        all_words, scene_windows = _align_episode_words_and_scenes(scenes, full_audio, vo_dur)
+        total_dur = max(vo_dur + 0.8, scene_windows[-1][1] + 0.7)
+        scene_windows[-1] = (scene_windows[-1][0], total_dur)
+        sub_chunks = build_subtitle_chunks(all_words, max_words=6)
+
+        prog(42, "Tạo ảnh bìa 9:16 & trộn nhạc nền + SFX chuẩn phát sóng...")
+        render_cover_thumbnail(episode, out_thumb)
+
+        sfx_events: List[Tuple[float, str, float]] = [(0.05, "radar_ping", 0.55), (2.35, "whip", 0.68), (2.42, "boom", 0.54)]
+        for si in range(1, len(scene_windows)):
+            st = scene_windows[si][0]
+            sfx_events.append((max(0.0, st - 0.04), "whip", 0.65))
+            if si % 2 == 0:
+                sfx_events.append((st + 0.25, "pop", 0.45))
+        master_wav = work_dir / "master.wav"
+        _mix_master_audio(full_audio, sfx_events, total_dur, master_wav, work_dir)
+        del full_audio
+
+        out_fps = min(30, max(24, int(fps or 24)))
+        out_w, out_h = 720, 1280
+        prog(48, f"Dựng khung hình động HD 720×1280 ({out_fps} FPS)...")
+        fonts = _load_fonts()
+        theme = _get_theme(episode)
+        frame_style = episode.get("frame_style") or "tiktok_frame"
+        base_canvas = build_midnight_radar_canvas(theme)
+        needed_props = {"compass", "vault", "signpost"}
+        for sc in scenes:
+            if sc.get("prop"):
+                needed_props.add(sc["prop"])
+            if sc.get("prop2"):
+                needed_props.add(sc["prop2"])
+        props_cache = {pid: load_sticker_prop(pid, 500) for pid in needed_props}
+        broll_cache: Dict[str, Any] = {"idx": -1, "img": None}
+        brand = episode.get("brand_name") or ""
+
+        def _active_sub_state(t_now: float) -> Tuple[int, int]:
+            for ci, ch in enumerate(sub_chunks):
+                if ch["start"] <= t_now <= ch["end"]:
+                    for wi, w in enumerate(ch["words"]):
+                        if w["start"] - 0.04 <= t_now <= w["end"] + 0.08:
+                            return ci, wi
+                    return ci, -1
+            return -1, -1
+
+        grid_fps = 8  # 8Hz motion keyframes expanded cleanly to CFR 24/30fps MP4 via FFmpeg concat
+        step_dt = 1.0 / grid_fps
+        total_steps = max(1, int(round(total_dur * grid_fps)))
+        trans_dur = 0.20
+        last_pct = 48
+        last_key: Optional[Tuple[Any, ...]] = None
+        settled_scene: Dict[str, Any] = {"idx": -1, "img": None}
+        concat_entries: List[List[Any]] = []
+        frame_count = 0
+        _PASTE_CACHE.clear()
+
+        for fi in range(total_steps):
+            gt = fi * step_dt
+            s_idx = len(scene_windows) - 1
+            for i, (w0, w1) in enumerate(scene_windows):
+                if w0 <= gt < w1:
+                    s_idx = i
+                    break
+            w0, w1 = scene_windows[s_idx]
+            lt = gt - w0
+            sc = scenes[s_idx]
+
+            # Free Scene-1 satellite/B-roll memory once we move past Scene 1
+            if s_idx > 0 and (sat_img is not None or broll_cache.get("img") is not None):
+                sat_img = None
+                broll_cache["img"] = None
+                broll_cache["idx"] = -1
+
+            tpl = sc.get("template") or "dossier_card"
+            sub_st = _active_sub_state(gt)
+            settle_t = 999.0 if tpl == "satellite_broll" else (3.8 if tpl == "balance_scale" else 3.2)
+            is_dynamic = (s_idx > 0 and lt < trans_dur) or lt < settle_t
+            if is_dynamic:
+                frame_key: Tuple[Any, ...] = (s_idx, fi, sub_st)
+            else:
+                # Settled hold tail: redraw only when spoken word changes or every 1.0s
+                frame_key = (s_idx, "hold", sub_st, fi // grid_fps)
+
+            if last_key is not None and frame_key == last_key and concat_entries:
+                concat_entries[-1][1] += step_dt
+            else:
+                if not is_dynamic and settled_scene["idx"] == s_idx and settled_scene["img"] is not None:
+                    fr = settled_scene["img"].copy()
+                else:
+                    fr = render_single_scene_frame(
+                        sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
+                        broll_cache=broll_cache, broll_fps=broll_fps,
+                    )
+                    if s_idx > 0 and lt < trans_dur:
+                        tp = lt / trans_dur
+                        fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
+                    elif not is_dynamic:
+                        settled_scene["idx"] = s_idx
+                        settled_scene["img"] = fr.copy()
+
+                _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts, theme=theme, frame_style=frame_style)
+                _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"], accent=theme["accent"])
+                small = fr.resize((out_w, out_h), Image.Resampling.BILINEAR)
+                if small.mode != "RGB":
+                    small = small.convert("RGB")
+                f_path = work_dir / f"kf_{frame_count:04d}.jpg"
+                small.save(f_path, format="JPEG", quality=84)
+                concat_entries.append([f_path, step_dt])
+                frame_count += 1
+                last_key = frame_key
+                del fr, small
+
+            if fi % 160 == 159:
+                gc.collect()
+
+            pct = 48 + int(34 * (fi / max(1, total_steps)))
+            if pct >= last_pct + 4:
+                last_pct = pct
+                prog(pct, f"Đang dựng hình {frame_count} khung chính ({pct}%)...")
+
+        settled_scene["img"] = None
+        _PASTE_CACHE.clear()
+        gc.collect()
+
+        # Write FFmpeg concat manifest (repeat last image per FFmpeg concat demuxer spec)
+        concat_txt = work_dir / "concat.txt"
+        lines: List[str] = []
+        for f_path, dur_s in concat_entries:
+            lines.append(f"file '{f_path.as_posix()}'")
+            lines.append(f"duration {dur_s:.4f}")
+        if concat_entries:
+            lines.append(f"file '{concat_entries[-1][0].as_posix()}'")
+        concat_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        prog(85, f"Đóng gói MP4 chuẩn TikTok ({frame_count} khung → {out_fps} FPS)...")
+        ff_threads = os.getenv("FFMPEG_THREADS", "1")
+        tmp_mp4 = STORAGE_ROOT / f"hsvm_{ep_id}.tmp.mp4"
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+            "-i", str(master_wav),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-r", str(out_fps),
+            "-maxrate", "2800k", "-bufsize", "5600k",
+            "-x264-params", f"rc-lookahead=0:ref=1:bframes=0:scenecut=0:threads={ff_threads}",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            "-c:a", "aac", "-b:a", "128k", "-ar", str(SR),
+            "-shortest", str(tmp_mp4),
+        ]
+        res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        if res.returncode != 0:
+            tmp_mp4.unlink(missing_ok=True)
+            raise RuntimeError(f"FFmpeg encode failed with code {res.returncode}: {res.stderr[-300:]}")
+        tmp_mp4.replace(out_mp4)
+    finally:
+        try:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        except Exception:
+            pass
+        gc.collect()
+
+    elapsed_s = round(time.monotonic() - t_render0, 1)
+    episode["render_seconds"] = elapsed_s
+    logger.info(
+        "[HSVM] Finished ep=%s frames=%d tts=%s elapsed=%.1fs size=%dB",
+        ep_id, frame_count, episode.get("tts_provider"), elapsed_s, out_mp4.stat().st_size,
+    )
     ts = int(time.time())
-    prog(100, "Hoàn tất xuất video MP4 + ảnh bìa!")
+    prog(100, f"Hoàn tất xuất video MP4 ({elapsed_s}s)!")
     return (
         settings.asset_url(f"/api/v1/assets/videos/{out_mp4.name}?v={ts}"),
         settings.asset_url(f"/api/v1/assets/images/{out_thumb.name}?v={ts}"),

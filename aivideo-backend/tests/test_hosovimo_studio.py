@@ -123,3 +123,33 @@ def test_hosovimo_subtitle_chunks_and_sfx():
     for kind in ("radar_ping", "boom", "whip", "pop"):
         sfx = _make_sfx(kind)
         assert sfx.ndim == 2 and sfx.shape[1] == 2 and len(sfx) > 1000
+
+
+def test_1shot_pcm_wav_wrapper_and_pause_alignment(tmp_path):
+    import numpy as np
+    import wave
+    from app.services.hosovimo_engine import SR, _align_episode_words_and_scenes, _mix_master_audio, _save_pcm_or_wav
+
+    # Verify raw headerless L16 PCM (Gemini 3.1/2.5 TTS) wraps cleanly into a valid RIFF WAV
+    raw_pcm = (np.zeros(SR, dtype=np.int16)).tobytes()
+    out_wav = tmp_path / "wrapped.wav"
+    _save_pcm_or_wav(raw_pcm, "audio/l16; rate=24000; channels=1", out_wav)
+    with wave.open(str(out_wav), "rb") as wf:
+        assert wf.getframerate() == 24000 and wf.getnchannels() == 1 and wf.getnframes() == SR
+
+    # Verify pause-snapping scene alignment + pure-NumPy broadcast audio master
+    vo = np.sin(2 * np.pi * 220 * np.arange(SR * 12, dtype=np.float32) / SR) * 0.15
+    vo[SR * 4 : int(SR * 4.3)] = 0.0  # artificial pause between scene 1 and 2
+    vo[SR * 8 : int(SR * 8.3)] = 0.0  # artificial pause between scene 2 and 3
+    scenes = [
+        {"narration": "Cảnh một nói về cú sốc thị trường công nghệ hiện nay."},
+        {"narration": "Cảnh hai phân tích sâu chuỗi cung ứng bán dẫn toàn cầu."},
+        {"narration": "Cảnh ba rút ra bài học quan trọng cho người trẻ Việt Nam."},
+    ]
+    words, wins = _align_episode_words_and_scenes(scenes, vo, 12.0)
+    assert len(wins) == 3 and len(words) >= 20
+    assert wins[0][0] == 0.0 and wins[-1][1] == 12.0
+
+    master = tmp_path / "master.wav"
+    _mix_master_audio(vo, [(0.05, "radar_ping", 0.5)], 12.5, master, tmp_path)
+    assert master.exists() and master.stat().st_size > 100_000

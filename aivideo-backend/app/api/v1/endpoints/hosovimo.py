@@ -55,7 +55,7 @@ def _save_episode(ep: Dict[str, Any]) -> Dict[str, Any]:
     return ep
 
 
-STALE_RENDER_SEC = 240  # Auto-recover if worker was killed/restarted mid-render
+STALE_RENDER_SEC = 480  # Auto-recover if worker was killed/restarted mid-render
 
 
 def _normalize_stale_render(ep: Dict[str, Any]) -> Dict[str, Any]:
@@ -95,7 +95,7 @@ class GenerateScriptRequest(BaseModel):
 
 
 class RenderRequest(BaseModel):
-    fps: int = Field(default=30, ge=24, le=60)
+    fps: int = Field(default=24, ge=24, le=60)
     force: bool = Field(default=False)
 
 
