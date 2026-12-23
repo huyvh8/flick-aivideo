@@ -30,7 +30,9 @@ from app.services.hosovimo_engine import (
     THEME_CATALOG,
     analyze_reference_url,
     generate_hosovimo_script,
+    generate_style_ideas,
     get_voice_catalog,
+    is_duplicate_idea,
     refine_style_profile,
     render_cover_thumbnail,
 )
@@ -48,6 +50,9 @@ def _load_styles() -> List[Dict[str, Any]]:
         styles = raw if isinstance(raw, list) else raw.get("styles", [])
         if not isinstance(styles, list):
             return []
+        for s in styles:
+            if not isinstance(s.get("idea_bank"), list):
+                s["idea_bank"] = []
         return sorted(styles, key=lambda s: (bool(s.get("is_default")), int(s.get("updated_at") or 0)), reverse=True)
     except Exception:
         return []
@@ -98,6 +103,7 @@ def _build_style_from_analysis(analysis: Dict[str, Any], name: Optional[str] = N
         "brand_name": "",
         "location_preset": "hanoi_center",
         "suggested_broll_query": "",
+        "idea_bank": [],
         "created_at": now,
         "updated_at": now,
     }
@@ -119,6 +125,8 @@ def _upsert_style_from_analysis(analysis: Dict[str, Any], name: Optional[str] = 
         for keep_k in ("brand_name", "frame_style", "location_preset", "default_fps"):
             if existing.get(keep_k):
                 fresh[keep_k] = existing[keep_k]
+        if isinstance(existing.get("idea_bank"), list):
+            fresh["idea_bank"] = existing["idea_bank"]
         styles = [s for s in styles if s.get("id") != existing["id"]]
     if make_default:
         for s in styles:
@@ -219,9 +227,20 @@ class StyleRefineRequest(BaseModel):
     feedback: str = Field(..., min_length=3, max_length=1200)
 
 
+class StyleIdeasGenerateRequest(BaseModel):
+    count: int = Field(default=5, ge=3, le=8)
+    focus_area: str = Field(default="", max_length=240)
+
+
+class StyleIdeaStatusRequest(BaseModel):
+    status: str = Field(..., pattern="^(fresh|used|dismissed)$")
+    episode_id: Optional[str] = Field(default=None, max_length=40)
+
+
 class GenerateScriptRequest(BaseModel):
     topic: str = Field(..., min_length=10, max_length=3500)
     style_profile_id: Optional[str] = Field(default=None, max_length=40)
+    source_idea_id: Optional[str] = Field(default=None, max_length=40)
     reference_url: str = Field(default="", max_length=1200)
     reference_style: Optional[Dict[str, Any]] = Field(default=None)
     voice_key: Optional[str] = Field(default=None)
@@ -321,6 +340,7 @@ async def create_style(req: StyleProfilePayload):
         "brand_name": req.brand_name.strip(),
         "location_preset": loc_k,
         "suggested_broll_query": "",
+        "idea_bank": [],
         "created_at": now,
         "updated_at": now,
     }
@@ -369,6 +389,102 @@ async def refine_style(style_id: str, req: StyleRefineRequest):
     styles[idx] = refined
     _save_styles(styles)
     return refined
+
+
+def _collect_existing_topic_texts(style: Dict[str, Any]) -> List[str]:
+    """Collect ALL existing episodes (workspace-wide) + ALL ideas in this style so nothing ever repeats."""
+    seen_texts: List[str] = []
+    if EPISODES_DIR.exists():
+        for p in EPISODES_DIR.glob("*.json"):
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                t = str(d.get("title") or "").strip()
+                tp = str(d.get("topic") or "").strip()[:180]
+                if t:
+                    seen_texts.append(f"{t} {tp}".strip())
+            except Exception:
+                continue
+    for idea in style.get("idea_bank") or []:
+        if isinstance(idea, dict):
+            it = str(idea.get("title") or "").strip()
+            ih = str(idea.get("viral_hook") or "").strip()
+            if it:
+                seen_texts.append(f"{it} {ih}".strip())
+    return seen_texts
+
+
+def _mark_matching_ideas_used(style_id: str, ep_id: str, ep_title: str, ep_topic: str, source_idea_id: Optional[str] = None) -> None:
+    """Automatically mark the chosen or semantically overlapping fresh idea as 'used' so it never reappears."""
+    styles = _load_styles()
+    target = next((s for s in styles if s.get("id") == style_id), None)
+    if not target:
+        return
+    bank = target.get("idea_bank") or []
+    changed = False
+    now = int(time.time())
+    ep_sig = [f"{ep_title} {ep_topic[:200]}"]
+    for idea in bank:
+        if not isinstance(idea, dict) or idea.get("status") != "fresh":
+            continue
+        is_exact = bool(source_idea_id and idea.get("id") == source_idea_id)
+        is_overlap = is_duplicate_idea(str(idea.get("title") or ""), str(idea.get("viral_hook") or ""), ep_sig)
+        if is_exact or is_overlap:
+            idea["status"] = "used"
+            idea["episode_id"] = ep_id
+            idea["used_at"] = now
+            changed = True
+    if changed:
+        target["updated_at"] = now
+        _save_styles(styles)
+
+
+@router.post("/styles/{style_id}/ideas/generate")
+async def generate_ideas_for_style(style_id: str, req: StyleIdeasGenerateRequest = StyleIdeasGenerateRequest()):
+    styles = _load_styles()
+    idx = next((i for i, s in enumerate(styles) if s.get("id") == style_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+    style = styles[idx]
+    existing_texts = _collect_existing_topic_texts(style)
+    try:
+        new_ideas, grounded = generate_style_ideas(
+            style_profile=style,
+            existing_texts=existing_texts,
+            count=req.count,
+            focus_area=req.focus_area,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    bank = list(style.get("idea_bank") or [])
+    # Prepend fresh ideas; keep up to 90 entries (preserving used/dismissed history for permanent dedup!)
+    merged = new_ideas + bank
+    fresh_items = [x for x in merged if x.get("status") == "fresh"][:30]
+    history_items = [x for x in merged if x.get("status") != "fresh"][:60]
+    style["idea_bank"] = fresh_items + history_items
+    style["updated_at"] = int(time.time())
+    styles[idx] = style
+    _save_styles(styles)
+    return {"style": style, "added": new_ideas, "grounded": grounded}
+
+
+@router.post("/styles/{style_id}/ideas/{idea_id}/status")
+async def update_style_idea_status(style_id: str, idea_id: str, req: StyleIdeaStatusRequest):
+    styles = _load_styles()
+    target = next((s for s in styles if s.get("id") == style_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+    idea = next((x for x in (target.get("idea_bank") or []) if isinstance(x, dict) and x.get("id") == idea_id), None)
+    if not idea:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ý tưởng này.")
+    idea["status"] = req.status
+    if req.episode_id is not None:
+        idea["episode_id"] = req.episode_id
+    if req.status == "used":
+        idea["used_at"] = int(time.time())
+    target["updated_at"] = int(time.time())
+    _save_styles(styles)
+    return {"style": target, "idea": idea}
 
 
 @router.delete("/styles/{style_id}")
@@ -458,7 +574,19 @@ async def create_script(req: GenerateScriptRequest):
         ep["thumb_url"] = settings.asset_url(f"/api/v1/assets/images/{thumb_path.name}?v={int(time.time())}")
     except Exception:
         pass
-    return _save_episode(ep)
+    saved_ep = _save_episode(ep)
+    if style_prof:
+        try:
+            _mark_matching_ideas_used(
+                style_id=style_prof["id"],
+                ep_id=ep_id,
+                ep_title=str(saved_ep.get("title") or ""),
+                ep_topic=req.topic.strip(),
+                source_idea_id=req.source_idea_id,
+            )
+        except Exception:
+            pass
+    return saved_ep
 
 
 @router.get("/episodes/{ep_id}")
@@ -478,7 +606,19 @@ async def update_episode(ep_id: str, payload: Dict[str, Any]):
     for k in allowed:
         if k in payload:
             ep[k] = payload[k]
-    return _save_episode(ep)
+    saved_ep = _save_episode(ep)
+    if style_prof:
+        try:
+            _mark_matching_ideas_used(
+                style_id=style_prof["id"],
+                ep_id=ep_id,
+                ep_title=str(saved_ep.get("title") or ""),
+                ep_topic=req.topic.strip(),
+                source_idea_id=req.source_idea_id,
+            )
+        except Exception:
+            pass
+    return saved_ep
 
 
 @router.post("/episodes/{ep_id}/preview-thumb")
@@ -487,7 +627,19 @@ async def preview_thumb(ep_id: str):
     thumb_path = STORAGE_ROOT / f"hsvm_{ep_id}_thumb.jpg"
     render_cover_thumbnail(ep, thumb_path)
     ep["thumb_url"] = settings.asset_url(f"/api/v1/assets/images/{thumb_path.name}?v={int(time.time())}")
-    return _save_episode(ep)
+    saved_ep = _save_episode(ep)
+    if style_prof:
+        try:
+            _mark_matching_ideas_used(
+                style_id=style_prof["id"],
+                ep_id=ep_id,
+                ep_title=str(saved_ep.get("title") or ""),
+                ep_topic=req.topic.strip(),
+                source_idea_id=req.source_idea_id,
+            )
+        except Exception:
+            pass
+    return saved_ep
 
 
 @router.post("/episodes/{ep_id}/render")

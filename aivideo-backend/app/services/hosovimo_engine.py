@@ -10,6 +10,7 @@ HỒ SƠ VĨ MÔ Studio — Self-Contained Production Broadcast Documentary Engi
 import asyncio
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import difflib
 import gc
 import hashlib
 import json
@@ -21,9 +22,11 @@ import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import wave
 from io import BytesIO
 from pathlib import Path
@@ -1804,7 +1807,24 @@ def render_hosovimo_episode(
     )
 
 
-def _call_gemini_json(prompt: str, temperature: float = 0.45, timeout: int = 45) -> Dict[str, Any]:
+def _extract_json_blob(txt: str) -> Dict[str, Any]:
+    clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", (txt or "").strip())
+    try:
+        return json.loads(clean)
+    except Exception:
+        s0 = clean.find("{")
+        s1 = clean.rfind("}")
+        if s0 >= 0 and s1 > s0:
+            return json.loads(clean[s0 : s1 + 1])
+        raise
+
+
+def _call_gemini_json(
+    prompt: str,
+    temperature: float = 0.45,
+    timeout: int = 45,
+    use_google_search: bool = False,
+) -> Dict[str, Any]:
     gk = settings.GEMINI_API_KEY
     if not gk:
         raise RuntimeError("Thiếu GEMINI_API_KEY trên server.")
@@ -1821,21 +1841,25 @@ def _call_gemini_json(prompt: str, temperature: float = 0.45, timeout: int = 45)
             continue
         seen.add(m)
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={gk}"
-        payload = {
+        payload: Dict[str, Any] = {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"},
+            "generationConfig": {"temperature": temperature},
         }
+        if use_google_search:
+            payload["tools"] = [{"google_search": {}}]
+        else:
+            payload["generationConfig"]["responseMimeType"] = "application/json"
         for att in range(2):
             try:
                 req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
-                txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt)
-                return json.loads(txt)
+                parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+                txt = "\n".join(str(p.get("text") or "") for p in parts if p.get("text")).strip()
+                return _extract_json_blob(txt)
             except Exception as exc:
                 last_err = exc
-                logger.warning("Gemini JSON call (%s, att %d) failed: %s", m, att + 1, exc)
+                logger.warning("Gemini JSON call (%s, search=%s, att %d) failed: %s", m, use_google_search, att + 1, exc)
                 if att == 0 and any(code in str(exc) for code in ("429", "503")):
                     time.sleep(2)
                     continue
@@ -1954,6 +1978,229 @@ Trả về JSON đúng schema:
         "fetched": fetched,
         "style_dna": style_dna,
     }
+
+
+_VI_STOPWORDS = {
+    "cua", "va", "cho", "trong", "nhung", "nguoi", "viet", "nam", "vi", "sao", "tai",
+    "khi", "co", "khong", "cac", "mot", "la", "den", "nay", "hay", "voi", "nhu", "tu",
+    "ve", "ra", "bi", "duoc", "se", "da", "dang", "phai", "nen", "hon", "rat", "nhieu",
+    "de", "thi", "van", "chi", "lam", "video", "kenh", "tap", "nghich", "ly", "cau",
+    "chuyen", "su", "that", "bi", "mat", "cach", "gioi", "tre", "hien", "nay", "moi",
+    "the", "nao", "gi", "con", "so", "ve", "vao", "tren", "duoi", "sau", "truoc", "ban",
+    "cang", "ngay", "nhung", "dieu", "mat", "nhanh", "manh", "cao", "thap", "lon", "nho",
+}
+
+_FLUFF_BANNED_PATTERNS = (
+    "5 thoi quen", "3 thoi quen", "day som de thanh cong", "bi quyet thanh cong",
+    "cach lam giau nhanh", "dung bo lo", "luat hap dan", "nang luong vu tru",
+)
+
+
+def _vi_fold(text: str) -> str:
+    s = (text or "").replace("đ", "d").replace("Đ", "D")
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"[^a-z0-9\s]+", " ", s.lower())
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _vi_keywords(text: str) -> set:
+    toks = _vi_fold(text).split()
+    return {t for t in toks if (len(t) >= 3 or any(c.isdigit() for c in t)) and t not in _VI_STOPWORDS}
+
+
+def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence[str]) -> bool:
+    """Deterministic Vietnamese semantic deduplicator: blocks exact, near-exact, and rephrased topic repeats."""
+    ct_norm = _vi_fold(cand_title)
+    if not ct_norm:
+        return True
+    c_kw_title = _vi_keywords(cand_title)
+    c_kw_all = _vi_keywords(f"{cand_title} {cand_extra}")
+
+    for raw_ex in existing_texts:
+        ex_norm = _vi_fold(str(raw_ex or ""))
+        if not ex_norm:
+            continue
+        if len(ct_norm) >= 12 and (ct_norm in ex_norm or ex_norm in ct_norm):
+            return True
+        if difflib.SequenceMatcher(None, ct_norm, ex_norm[: max(len(ct_norm) + 30, 120)]).ratio() >= 0.62:
+            return True
+        e_kw = _vi_keywords(ex_norm)
+        if not e_kw:
+            continue
+        for c_kw in (c_kw_title, c_kw_all):
+            if not c_kw:
+                continue
+            inter = len(c_kw & e_kw)
+            if inter == 0:
+                continue
+            union = len(c_kw | e_kw)
+            jacc = inter / float(max(1, union))
+            overlap = inter / float(max(1, min(len(c_kw), len(e_kw))))
+            if jacc >= 0.34 or (min(len(c_kw), len(e_kw)) >= 3 and overlap >= 0.50):
+                return True
+    return False
+
+
+def _is_high_quality_idea(item: Dict[str, Any]) -> bool:
+    """Hard editorial gate: rejects generic motivational fluff or dataless garbage."""
+    title = str(item.get("title") or "").strip()
+    prompt = str(item.get("prompt") or "").strip()
+    hook = str(item.get("viral_hook") or "").strip()
+    key_data = item.get("key_data") if isinstance(item.get("key_data"), list) else []
+    clean_data = [str(x).strip() for x in key_data if str(x).strip()]
+    if len(title) < 12 or len(prompt) < 110 or len(hook) < 15 or len(clean_data) < 2:
+        return False
+    combined_data = " ".join(clean_data) + " " + prompt
+    if not re.search(r"\d", combined_data):
+        return False
+    folded = _vi_fold(f"{title} {hook} {prompt}")
+    if any(bad in folded for bad in _FLUFF_BANNED_PATTERNS):
+        return False
+    return True
+
+
+def generate_style_ideas(
+    style_profile: Dict[str, Any],
+    existing_texts: Sequence[str],
+    count: int = 5,
+    focus_area: str = "",
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """Generate research-backed, cross-disciplinary, non-duplicate viral ideas locked to a Style Profile."""
+    req_count = max(3, min(8, int(count or 5)))
+    ask_n = req_count + 3  # Over-generate slightly so strict dedup + quality gate still yields a full crisp batch
+    cur_year = time.strftime("%Y")
+    cur_month = time.strftime("%m/%Y")
+
+    st_name = style_profile.get("name") or "Phong cách đã ghim"
+    st_summary = style_profile.get("summary") or ""
+    st_hook = style_profile.get("hook_style") or ""
+    st_pacing = style_profile.get("pacing") or ""
+    st_tone = style_profile.get("tone") or ""
+    st_custom = (style_profile.get("custom_instructions") or "").strip()
+
+    blacklist_lines = [str(t).strip()[:160] for t in existing_texts if str(t).strip()][:65]
+    blacklist_block = "\n".join(f"- {ln}" for ln in blacklist_lines) if blacklist_lines else "- (Chưa có chủ đề cũ)"
+    focus_block = (
+        f"\nTRỌNG TÂM NGƯỜI DÙNG MUỐN ĐÀO SÂU ĐỢT NÀY: {focus_area.strip()}\n"
+        if focus_area.strip()
+        else "\nTRỌNG TÂM ĐỢT NÀY: Tự chọn các chủ đề nóng, giàu tri thức liên ngành nhất tại Việt Nam & toàn cầu hiện nay.\n"
+    )
+
+    prompt = f"""Bạn là Tổng biên tập nghiên cứu nội dung đa ngành & chiến lược gia viral TikTok/Shorts hàng đầu (thời điểm hiện tại: {cur_month}).
+Nhiệm vụ: Nghiên cứu & đề xuất ĐÚNG {ask_n} ý tưởng video CỰC KỲ HẤP DẪN, CÓ CHIỀU SÂU TRI THỨC & KHẢ NĂNG LÊN XU HƯỚNG CAO, bám sát 100% PHONG CÁCH ĐÃ GHIM dưới đây.
+
+PHONG CÁCH KÊNH ĐANG ÁP DỤNG (BẮT BUỘC TUÂN THỦ):
+- Tên phong cách: {st_name}
+- Tóm tắt DNA: {st_summary}
+- Kiểu mở Hook 2-3s đầu: {st_hook}
+- Nhịp kể & cấu trúc: {st_pacing}
+- Giọng điệu: {st_tone}
+{f"- QUY TẮC RIÊNG BẮT BUỘC TỪ NGƯỜI DÙNG: {st_custom}" if st_custom else ""}
+{focus_block}
+DANH SÁCH CHỦ ĐỀ ĐÃ LÀM / ĐÃ GỢI Ý / ĐÃ BỎ QUA — TUYỆT ĐỐI CẤM TRÙNG LẶP HOẶC ĐỔI CÁCH DIỄN ĐẠT NA NÁ:
+{blacklist_block}
+
+TIÊU CHUẨN BIÊN TẬP BẮT BUỘC (CẤM TUYỆT ĐỐI NỘI DUNG RÁC):
+1. KHÔNG ĐƯỢC RÁC: Tuyệt đối cấm đạo lý suông, motivation chung chung ("5 thói quen thành công", "dậy sớm"), tin đồn showbiz nhảm, hay bài liệt kê hời hợt.
+2. TỔNG HỢP TRI THỨC ĐA LĨNH VỰC: Mỗi ý tưởng PHẢI kết nối ít nhất 2–3 lĩnh vực (ví dụ: Kinh tế vĩ mô × Tâm lý hành vi × Đô thị học; Công nghệ AI × Địa chính trị × Thị trường lao động; Tài chính cá nhân × Nhân khẩu học × Lịch sử kinh tế; Chuỗi cung ứng × Năng lượng × Hành vi tiêu dùng; Khoa học thần kinh × Thiết kế sản phẩm × Kinh tế chú ý).
+3. NGHIÊN CỨU & SỐ LIỆU THỰC TẾ: Mỗi ý tưởng PHẢI kèm ít nhất 3 con số/số liệu thực tế có đơn vị rõ ràng (%, tỷ USD, triệu đồng, năm...) và nêu nguồn uy tín tham chiếu (IMF, World Bank, WEF, GSO/Tổng cục Thống kê, NHNN, OECD, McKinsey, Gartner, nghiên cứu đại học/báo cáo ngành {cur_year}...). Tuyệt đối KHÔNG tự bịa số liệu ảo.
+4. CƠ CHẾ VIRAL THẬT SỰ:
+   - Hook 2 giây đầu phải tạo nghịch lý / cú lật nhận thức mạnh.
+   - Đánh trực diện vào tiền bạc, sự nghiệp, sức khỏe, tâm lý hoặc tương lai sát sườn người xem Việt Nam.
+   - Có góc tranh luận 2 phe tự nhiên để bùng nổ bình luận & chia sẻ.
+5. ĐA DẠNG TRONG CÙNG 1 ĐỢT: {ask_n} ý tưởng phải thuộc các chủ đề & góc nhìn HOÀN TOÀN KHÁC NHAU, không lặp nhau.
+
+TRẢ VỀ DUY NHẤT JSON THUẦN (không lời dẫn, không ```json) ĐÚNG SCHEMA:
+{{
+  "ideas": [
+    {{
+      "title": "Tiêu đề sắc bén, gợi tò mò (10-18 từ)",
+      "domain": "2-3 lĩnh vực giao thoa (vd: Kinh tế vĩ mô · Tâm lý hành vi · Đô thị)",
+      "viral_hook": "Câu mở đầu 2 giây đầu cực gắt tạo nghịch lý hoặc cú lật nhận thức",
+      "viral_score": 92,
+      "viral_reason": "1 câu giải thích ngắn vì sao ý này dễ lên xu hướng & bùng nổ bình luận",
+      "key_data": [
+        "Số liệu nghiên cứu 1 có con số + đơn vị rõ ràng",
+        "Số liệu nghiên cứu 2 có con số + đơn vị rõ ràng",
+        "Số liệu nghiên cứu 3 có con số + đơn vị rõ ràng"
+      ],
+      "sources": ["Nguồn uy tín 1", "Nguồn uy tín 2"],
+      "prompt": "Đoạn prompt hoàn chỉnh 100-150 từ tiếng Việt chứa đầy đủ nghịch lý, 3-4 số liệu thực tế có đơn vị, phân tích đa ngành, 3 bài học/hệ quả thực chiến và câu hỏi tranh luận 2 phe cuối video — sẵn sàng đưa thẳng vào AI viết kịch bản 9 cảnh."
+    }}
+  ]
+}}"""
+
+    grounded = False
+    raw_candidates: List[Dict[str, Any]] = []
+
+    # Tier 1: Real-time Google Search grounded research
+    try:
+        res = _call_gemini_json(prompt, temperature=0.65, timeout=70, use_google_search=True)
+        if isinstance(res, dict) and isinstance(res.get("ideas"), list) and res["ideas"]:
+            raw_candidates.extend(x for x in res["ideas"] if isinstance(x, dict))
+            grounded = True
+    except Exception as exc:
+        logger.warning("Grounded idea generation fallback to pure JSON: %s", exc)
+
+    def _filter_batch(cands: List[Dict[str, Any]], seen_pool: List[str]) -> List[Dict[str, Any]]:
+        accepted: List[Dict[str, Any]] = []
+        now = int(time.time())
+        for item in cands:
+            if len(accepted) >= req_count:
+                break
+            if not _is_high_quality_idea(item):
+                continue
+            title = str(item.get("title") or "").strip()
+            hook = str(item.get("viral_hook") or "").strip()
+            prompt_txt = str(item.get("prompt") or "").strip()
+            if is_duplicate_idea(title, f"{hook} {prompt_txt[:140]}", seen_pool):
+                continue
+            key_data = [str(d).strip() for d in (item.get("key_data") or []) if str(d).strip()][:4]
+            sources = [str(s).strip() for s in (item.get("sources") or []) if str(s).strip()][:4]
+            try:
+                vscore = max(75, min(99, int(item.get("viral_score") or 88)))
+            except Exception:
+                vscore = 88
+            clean_obj = {
+                "id": f"idea_{uuid.uuid4().hex[:8]}",
+                "title": title[:160],
+                "domain": str(item.get("domain") or "Đa lĩnh vực · Nghiên cứu").strip()[:80],
+                "viral_hook": hook[:220],
+                "viral_score": vscore,
+                "viral_reason": str(item.get("viral_reason") or "").strip()[:220],
+                "key_data": key_data,
+                "sources": sources,
+                "prompt": prompt_txt[:1600],
+                "grounded": grounded,
+                "status": "fresh",
+                "episode_id": None,
+                "created_at": now,
+                "used_at": None,
+            }
+            accepted.append(clean_obj)
+            seen_pool.append(f"{title} {hook}")
+        return accepted
+
+    pool = list(existing_texts)
+    winners = _filter_batch(raw_candidates, pool)
+
+    # Tier 2 fallback if search grounding failed or too many items were filtered as duplicates
+    if len(winners) < min(3, req_count):
+        try:
+            res2 = _call_gemini_json(prompt, temperature=0.72, timeout=65, use_google_search=False)
+            extra = [x for x in (res2.get("ideas") or []) if isinstance(x, dict)] if isinstance(res2, dict) else []
+            need = req_count - len(winners)
+            prev_grounded = grounded
+            grounded = False
+            more = _filter_batch(extra, pool)[:need]
+            grounded = prev_grounded
+            winners.extend(more)
+        except Exception as exc:
+            if not winners:
+                raise RuntimeError(f"Không thể nghiên cứu ý tưởng mới: {exc}")
+
+    return winners[:req_count], grounded
 
 
 def refine_style_profile(profile: Dict[str, Any], feedback: str) -> Dict[str, Any]:

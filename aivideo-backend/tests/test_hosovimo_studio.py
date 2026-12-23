@@ -243,3 +243,54 @@ def test_saved_style_profiles_refine_and_prompt_sync(tmp_path):
     # Unsafe bright bg must be rejected by contrast guard
     th_safe = _get_theme({"palette": {"bg_dark": "#FFFFFF", "accent": "#111111"}})
     assert th_safe["bg_dark"] == (11, 16, 24) and th_safe["accent"] == (245, 166, 35)
+
+
+def test_viral_idea_deduplicator_and_anti_garbage_filter():
+    from app.services.hosovimo_engine import _is_high_quality_idea, generate_style_ideas, is_duplicate_idea
+
+    # 1. Deduplicator must catch exact, rephrased, and accent-stripped duplicates
+    existing = [
+        "Cuộc Đua Chip AI Mỹ Trung Và Cơ Hội Cho Việt Nam",
+        "Nghịch lý giá nhà chung cư 70 triệu/m2 trong khi lương Gen Z 12 triệu",
+    ]
+    assert is_duplicate_idea("Mỹ Trung đua chip AI và cơ hội bán dẫn Việt Nam", "", existing) is True
+    assert is_duplicate_idea("Giá chung cư 70 triệu một mét vuông lương 12 triệu mua sao nổi", "", existing) is True
+    assert is_duplicate_idea("Tại sao Nhật Bản giảm phát 30 năm nhưng người dân vẫn sống thọ top 1 thế giới?", "Kinh tế vĩ mô và nhân khẩu học", existing) is False
+
+    # 2. Anti-garbage quality gate must reject motivational fluff / dataless ideas
+    fluff = {
+        "title": "5 thói quen dậy sớm để thành công nhanh",
+        "viral_hook": "Hãy dậy lúc 5 giờ sáng mỗi ngày để thay đổi cuộc đời bạn!",
+        "key_data": ["Dậy sớm rất tốt", "Nhiều người giàu dậy sớm"],
+        "prompt": "Hãy dậy sớm mỗi ngày để làm việc hiệu quả hơn, quản lý thời gian tốt hơn và thay đổi tư duy thành công trong cuộc sống hiện đại ngày nay.",
+    }
+    assert _is_high_quality_idea(fluff) is False
+
+    research_backed = {
+        "title": "Hiệu ứng Lipstick & bẫy chi tiêu 45% thu nhập của tầng lớp trung lưu mới",
+        "domain": "Kinh tế hành vi · Tài chính cá nhân · Xã hội học",
+        "viral_hook": "Kinh tế càng thắt chặt, doanh số cà phê đặc sản và đồ xa xỉ cỡ nhỏ lại tăng vọt 28%.",
+        "viral_score": 94,
+        "viral_reason": "Chạm trúng thói quen tiêu dùng hàng ngày + có khái niệm kinh tế học thú vị.",
+        "key_data": [
+            "45% thu nhập người trẻ đô thị đi vào các khoản thưởng nhỏ dưới 200 nghìn đồng",
+            "Doanh số nhóm sản phẩm xa xỉ cỡ nhỏ tăng 28% giai đoạn thắt chặt chi tiêu",
+            "Lạm phát lối sống bào mòn 35% năng lực tích lũy tài sản sau 5 năm",
+        ],
+        "sources": ["Báo cáo hành vi tiêu dùng Đông Nam Á", "Kinh tế học hành vi"],
+        "prompt": "Phân tích hiệu ứng Lipstick trong kinh tế học hành vi: khi thu nhập tăng chậm, 45% người trẻ đô thị lại tăng chi 28% cho những khoản thưởng nhỏ dưới 200 nghìn mỗi ngày khiến năng lực tích lũy giảm 35% sau 5 năm. Rút ra 3 nguyên tắc kiểm soát dòng tiền và chốt câu hỏi 2 phe: nên sống tận hưởng hiện tại hay thắt chặt đầu tư sớm?",
+    }
+    assert _is_high_quality_idea(research_backed) is True
+
+    # 3. generate_style_ideas drops duplicates + fluff and keeps clean researched ideas
+    dup_cand = dict(research_backed, title="Cuộc đua chip AI Mỹ Trung và cơ hội bán dẫn Việt Nam")
+    with patch("app.services.hosovimo_engine._call_gemini_json", return_value={"ideas": [dup_cand, fluff, research_backed]}):
+        ideas, grounded = generate_style_ideas(
+            {"id": "st_1", "name": "Tình Báo Thị Trường", "summary": "Sắc bén đa ngành"},
+            existing_texts=existing,
+            count=3,
+        )
+    assert grounded is True
+    assert len(ideas) == 1
+    assert ideas[0]["title"] == research_backed["title"]
+    assert ideas[0]["status"] == "fresh"

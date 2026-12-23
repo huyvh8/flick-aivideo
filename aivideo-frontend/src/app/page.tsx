@@ -27,6 +27,10 @@ import {
   X,
   Gauge,
   FolderKanban,
+  Flame,
+  BookOpen,
+  Ban,
+  ArrowUpRight,
 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -77,6 +81,23 @@ interface RefAnalysis {
   };
 }
 
+interface StyleIdea {
+  id: string;
+  title: string;
+  domain: string;
+  viral_hook: string;
+  viral_score: number;
+  viral_reason: string;
+  key_data: string[];
+  sources: string[];
+  prompt: string;
+  grounded?: boolean;
+  status: "fresh" | "used" | "dismissed";
+  episode_id?: string | null;
+  created_at?: number;
+  used_at?: number | null;
+}
+
 interface SavedStyleProfile {
   id: string;
   name: string;
@@ -95,6 +116,7 @@ interface SavedStyleProfile {
   default_fps?: number;
   brand_name: string;
   location_preset: string;
+  idea_bank?: StyleIdea[];
   created_at?: number;
   updated_at?: number;
 }
@@ -171,6 +193,15 @@ export default function UniversalVideoStudioPage() {
   const [isRefiningStyle, setIsRefiningStyle] = useState(false);
   const [isSavingStyle, setIsSavingStyle] = useState(false);
   const [styleNotice, setStyleNotice] = useState<string | null>(null);
+
+  // Per-style Viral Idea Bank state
+  const [showIdeaBank, setShowIdeaBank] = useState(true);
+  const [ideaTab, setIdeaTab] = useState<"fresh" | "used">("fresh");
+  const [ideaFocus, setIdeaFocus] = useState("");
+  const [isGeneratingIdeas, setIsGeneratingIdeas] = useState(false);
+  const [activeIdeaId, setActiveIdeaId] = useState<string | null>(null);
+  const [activeIdeaTitle, setActiveIdeaTitle] = useState<string>("");
+  const promptBoxRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [referenceUrl, setReferenceUrl] = useState("");
   const [refAnalysis, setRefAnalysis] = useState<RefAnalysis | null>(null);
@@ -498,6 +529,82 @@ export default function UniversalVideoStudioPage() {
   };
 
   const activeStyle = savedStyles.find((s) => s.id === activeStyleId) || null;
+  const activeIdeaBank = activeStyle?.idea_bank || [];
+  const freshIdeas = activeIdeaBank.filter((it) => it.status === "fresh");
+  const usedIdeas = activeIdeaBank.filter((it) => it.status === "used");
+  const dismissedCount = activeIdeaBank.filter((it) => it.status === "dismissed").length;
+
+  const handleGenerateIdeas = async () => {
+    if (!activeStyle) return;
+    setErrorMsg(null);
+    setIsGeneratingIdeas(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${activeStyle.id}/ideas/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count: 5, focus_area: ideaFocus.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Không nghiên cứu được ý tưởng mới.");
+      if (data.style) {
+        setSavedStyles((prev) => prev.map((s) => (s.id === data.style.id ? data.style : s)));
+      } else {
+        await loadStyles(false);
+      }
+      setIdeaTab("fresh");
+      setShowIdeaBank(true);
+      const nAdded = (data.added || []).length;
+      flashStyleNotice(
+        nAdded > 0
+          ? `Đã nghiên cứu & đề xuất ${nAdded} ý tưởng viral mới (${data.grounded ? "có tìm kiếm số liệu thực tế" : "tổng hợp đa ngành"}, đã lọc trùng 100%)!`
+          : "Không có ý mới hợp lệ đợt này — hãy thử nhập lĩnh vực đào sâu rồi bấm lại."
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi AI nghiên cứu ý tưởng.");
+    } finally {
+      setIsGeneratingIdeas(false);
+    }
+  };
+
+  const handleUseIdea = (idea: StyleIdea) => {
+    setTopic(idea.prompt);
+    setActiveIdeaId(idea.id);
+    setActiveIdeaTitle(idea.title);
+    flashStyleNotice(`Đã nạp ý tưởng "${idea.title.slice(0, 55)}" vào ô Prompt — bấm Tạo Kịch Bản & Ảnh Bìa ngay!`);
+    setTimeout(() => {
+      promptBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      promptBoxRef.current?.focus();
+    }, 80);
+  };
+
+  const handleUpdateIdeaStatus = async (idea: StyleIdea, status: "dismissed" | "used" | "fresh") => {
+    if (!activeStyle) return;
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/hosovimo/styles/${activeStyle.id}/ideas/${idea.id}/status`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data.style) {
+          setSavedStyles((prev) => prev.map((s) => (s.id === data.style.id ? data.style : s)));
+        }
+        if (activeIdeaId === idea.id && status !== "fresh") {
+          setActiveIdeaId(null);
+          setActiveIdeaTitle("");
+        }
+        if (status === "dismissed") {
+          flashStyleNotice("Đã ẩn ý tưởng này & chặn vĩnh viễn không gợi ý lại.");
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  };
 
   const handleGenerateScript = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -514,6 +621,7 @@ export default function UniversalVideoStudioPage() {
         body: JSON.stringify({
           topic,
           style_profile_id: activeStyleId || undefined,
+          source_idea_id: activeIdeaId || undefined,
           reference_url: referenceUrl.trim(),
           reference_style: !activeStyleId ? refAnalysis || undefined : undefined,
           voice_key: voiceKey,
@@ -527,8 +635,11 @@ export default function UniversalVideoStudioPage() {
       if (!res.ok) throw new Error(data.detail || "Không tạo được kịch bản.");
       setActiveEp(data);
       if (data.reference_style && !activeStyleId) setRefAnalysis(data.reference_style);
+      setActiveIdeaId(null);
+      setActiveIdeaTitle("");
       setOpenSceneIdx(0);
       loadEpisodes();
+      if (activeStyleId) loadStyles(false);
     } catch (err: any) {
       setErrorMsg(err?.message || "Lỗi gọi AI viết kịch bản.");
     } finally {
@@ -898,6 +1009,18 @@ export default function UniversalVideoStudioPage() {
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        onClick={() => setShowIdeaBank((v) => !v)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                          showIdeaBank
+                            ? "border-[#F5A623] bg-[#F5A623]/15 text-[#F5A623]"
+                            : "border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200"
+                        }`}
+                      >
+                        <Flame className="w-3 h-3" />
+                        Kho ý tưởng ({freshIdeas.length})
+                      </button>
+                      <button
+                        type="button"
                         onClick={() =>
                           setEditingStyle(editingStyle?.id === activeStyle.id ? null : { ...activeStyle })
                         }
@@ -1109,6 +1232,190 @@ export default function UniversalVideoStudioPage() {
                       </div>
                     </div>
                   )}
+
+                  {/* PER-STYLE VIRAL RESEARCH IDEA BANK (Managed inside the pinned style, 100% deduped!) */}
+                  {showIdeaBank && (
+                    <div className="pt-3 border-t border-slate-800/90 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                            <Flame className="w-3.5 h-3.5 text-[#F5A623]" />
+                            Gợi ý nội dung viral theo phong cách này
+                          </span>
+                          <div className="inline-flex rounded-lg border border-slate-800 bg-[#101826] p-0.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => setIdeaTab("fresh")}
+                              className={`px-2 py-0.5 rounded-md font-semibold transition ${
+                                ideaTab === "fresh" ? "bg-[#F5A623] text-[#0B1018]" : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              Chưa làm ({freshIdeas.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIdeaTab("used")}
+                              className={`px-2 py-0.5 rounded-md font-semibold transition ${
+                                ideaTab === "used" ? "bg-emerald-400 text-[#0B1018]" : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              Đã làm ({usedIdeas.length})
+                            </button>
+                          </div>
+                          {dismissedCount > 0 && (
+                            <span className="text-[10px] text-slate-500">Đã chặn lặp: {dismissedCount}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Research & Generate Bar */}
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          value={ideaFocus}
+                          onChange={(e) => setIdeaFocus(e.target.value)}
+                          placeholder="Góc / lĩnh vực muốn đào sâu (để trống = AI tự nghiên cứu đa ngành hot nhất, tự loại mọi tập đã làm)..."
+                          className="flex-1 rounded-lg bg-[#101826] border border-slate-700/80 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-[#F5A623] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={isGeneratingIdeas}
+                          onClick={handleGenerateIdeas}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-gradient-to-r from-[#F5A623] to-[#f59e0b] hover:brightness-110 disabled:opacity-50 text-[#0B1018] font-bold text-xs transition shrink-0"
+                        >
+                          <Sparkles className={`w-3.5 h-3.5 ${isGeneratingIdeas ? "animate-spin" : ""}`} />
+                          {isGeneratingIdeas ? "AI đang nghiên cứu số liệu & lọc trùng..." : "AI nghiên cứu & đề xuất 5 ý mới"}
+                        </button>
+                      </div>
+
+                      {/* Fresh Ideas List */}
+                      {ideaTab === "fresh" ? (
+                        freshIdeas.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-slate-700/80 bg-[#101826]/60 p-4 text-center text-xs text-slate-400">
+                            Chưa có ý tưởng mới nào trong kho của phong cách <strong className="text-slate-200">{activeStyle.name}</strong>. Bấm{" "}
+                            <strong className="text-[#F5A623]">AI nghiên cứu &amp; đề xuất 5 ý mới</strong> để AI tự tổng hợp kiến thức đa lĩnh vực, có số liệu thực tế và tự loại mọi bài đã làm.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {freshIdeas.map((idea) => {
+                              const isSelected = activeIdeaId === idea.id;
+                              return (
+                                <div
+                                  key={idea.id}
+                                  className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 transition ${
+                                    isSelected
+                                      ? "border-emerald-400 bg-emerald-500/8"
+                                      : "border-slate-800 bg-[#101826] hover:border-slate-700"
+                                  }`}
+                                >
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/12 text-cyan-300 border border-cyan-500/25">
+                                        <BookOpen className="w-3 h-3" />
+                                        {idea.domain}
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        {idea.grounded && (
+                                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                            Số liệu live
+                                          </span>
+                                        )}
+                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F5A623]/15 text-[#F5A623] border border-[#F5A623]/30">
+                                          <Flame className="w-2.5 h-2.5" />
+                                          Viral {idea.viral_score}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    <div className="text-xs font-bold text-white leading-snug">{idea.title}</div>
+
+                                    <div className="text-[11px] text-amber-200/95 bg-[#0B1018] rounded-lg px-2.5 py-1.5 border border-slate-800/90 italic">
+                                      “{idea.viral_hook}”
+                                    </div>
+
+                                    {idea.key_data && idea.key_data.length > 0 && (
+                                      <ul className="space-y-1 text-[11px] text-slate-300">
+                                        {idea.key_data.slice(0, 3).map((d, di) => (
+                                          <li key={di} className="flex items-start gap-1.5 leading-snug">
+                                            <span className="text-[#22D3EE] font-bold mt-0.5">•</span>
+                                            <span>{d}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    )}
+
+                                    <div className="text-[10px] text-slate-400 space-y-0.5">
+                                      {idea.sources && idea.sources.length > 0 && (
+                                        <div><strong className="text-slate-300">Nguồn:</strong> {idea.sources.join(" · ")}</div>
+                                      )}
+                                      {idea.viral_reason && (
+                                        <div><strong className="text-slate-300">Tiềm năng xu hướng:</strong> {idea.viral_reason}</div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUseIdea(idea)}
+                                      className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                                        isSelected
+                                          ? "bg-emerald-400 text-[#0B1018]"
+                                          : "bg-cyan-400/15 hover:bg-cyan-400/25 border border-cyan-400/40 text-cyan-200"
+                                      }`}
+                                    >
+                                      <ArrowUpRight className="w-3.5 h-3.5" />
+                                      {isSelected ? "Đã nạp vào Prompt" : "Dùng viết kịch bản"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUpdateIdeaStatus(idea, "dismissed")}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-800 text-[11px] text-slate-400 hover:text-red-300 hover:border-red-500/35 transition"
+                                      title="Ẩn ý tưởng này & không bao giờ gợi ý trùng lại"
+                                    >
+                                      <Ban className="w-3 h-3" />
+                                      Bỏ qua
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )
+                      ) : usedIdeas.length === 0 ? (
+                        <div className="rounded-xl border border-slate-800 bg-[#101826]/60 p-3 text-center text-xs text-slate-400">
+                          Chưa có ý tưởng nào đã dùng trong phong cách này. Các ý tưởng sau khi tạo kịch bản sẽ tự động chuyển vào đây và không bao giờ bị đề xuất lại.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {usedIdeas.map((idea) => (
+                            <div
+                              key={idea.id}
+                              className="rounded-xl border border-slate-800 bg-[#101826] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-semibold">
+                                    Đã làm
+                                  </span>
+                                  <span className="text-[10px] text-cyan-300">{idea.domain}</span>
+                                </div>
+                                <div className="text-xs font-semibold text-slate-200 truncate mt-0.5">{idea.title}</div>
+                              </div>
+                              {idea.episode_id && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEpisode(idea.episode_id!)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-cyan-300 border border-slate-700"
+                                >
+                                  Mở dự án
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1136,14 +1443,34 @@ export default function UniversalVideoStudioPage() {
 
             {/* 2. Prompt / Topic (Clean — no fixed keyword chips) */}
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
-                2. Prompt / Ý tưởng &amp; số liệu của bạn
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  2. Prompt / Ý tưởng &amp; số liệu của bạn
+                </label>
+                {activeIdeaId && activeIdeaTitle && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 border border-emerald-500/35 text-[11px] text-emerald-300 font-medium">
+                    <Check className="w-3 h-3" />
+                    <span className="max-w-[260px] truncate">Đang dùng ý từ kho: {activeIdeaTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveIdeaId(null);
+                        setActiveIdeaTitle("");
+                      }}
+                      className="text-emerald-200/70 hover:text-white ml-0.5"
+                      title="Bỏ liên kết ý tưởng"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+              </div>
               <textarea
+                ref={promptBoxRef}
                 rows={4}
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="Nhập chủ đề, ý chính, con số hoặc góc nhìn bạn muốn làm video... AI tự chọn hình ảnh B-roll và phối màu phù hợp theo chủ đề."
+                placeholder="Chọn 1 ý tưởng viral từ kho phong cách ở trên hoặc tự nhập chủ đề, số liệu của bạn... AI tự chọn hình ảnh B-roll và phối màu phù hợp."
                 className="w-full rounded-xl bg-[#0B1018] border border-slate-700/80 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-[#F5A623] focus:outline-none leading-relaxed"
               />
             </div>
