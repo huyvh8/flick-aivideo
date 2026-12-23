@@ -9,11 +9,14 @@ HỒ SƠ VĨ MÔ Studio — Self-Contained Production Broadcast Documentary Engi
 
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
+import gc
 import json
 import logging
 import math
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -22,7 +25,7 @@ import urllib.request
 import wave
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
@@ -377,9 +380,14 @@ def apply_whip_blur(rgb_img: Image.Image, radius: int, rgb_split: int = 0) -> Im
     return out
 
 
-def fetch_esri_satellite(lat: float, lon: float, out_jpg: Path, z: int = 17) -> Path:
+def fetch_esri_satellite(lat: float, lon: float, out_jpg: Path, z: int = 17, cache_key: Optional[str] = None) -> Path:
     if out_jpg.exists():
         return out_jpg
+    cached_path = (STORAGE_ROOT / "esri_cache" / f"{cache_key}_z{z}.jpg") if cache_key else None
+    if cached_path and cached_path.exists() and cached_path.stat().st_size > 10_000:
+        shutil.copyfile(cached_path, out_jpg)
+        return out_jpg
+
     n = 2 ** z
     xt = (lon + 180.0) / 360.0 * n
     yt = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
@@ -388,16 +396,29 @@ def fetch_esri_satellite(lat: float, lon: float, out_jpg: Path, z: int = 17) -> 
     rx, ry = 2, 4  # 1280 x 2304 (> 1140 x 2028 -> zero black edges!)
     grid = Image.new("RGB", ((2 * rx + 1) * 256, (2 * ry + 1) * 256), C_BG_DARK)
     headers = {"User-Agent": "Mozilla/5.0"}
-    for dy in range(-ry, ry + 1):
-        for dx in range(-rx, rx + 1):
-            url = f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{cy + dy}/{cx + dx}"
-            try:
-                req = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(req, timeout=12) as resp:
-                    tile = Image.open(BytesIO(resp.read())).convert("RGB")
-                grid.paste(tile, ((dx + rx) * 256, (dy + ry) * 256))
-            except Exception as exc:
-                logger.warning("Esri tile fetch warn (%s,%s): %s", dx, dy, exc)
+
+    coords = [(dx, dy) for dy in range(-ry, ry + 1) for dx in range(-rx, rx + 1)]
+
+    def _grab(coord: Tuple[int, int]) -> Tuple[int, int, Optional[bytes]]:
+        dx, dy = coord
+        url = f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{cy + dy}/{cx + dx}"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                return dx, dy, resp.read()
+        except Exception as exc:
+            logger.warning("Esri tile fetch warn (%s,%s): %s", dx, dy, exc)
+            return dx, dy, None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for dx, dy, data in pool.map(_grab, coords):
+            if data:
+                try:
+                    tile = Image.open(BytesIO(data)).convert("RGB")
+                    grid.paste(tile, ((dx + rx) * 256, (dy + ry) * 256))
+                except Exception:
+                    pass
+
     px = int((rx + fx) * 256)
     py = int((ry + fy) * 256)
     cw, ch = 1140, 2028
@@ -407,12 +428,22 @@ def fetch_esri_satellite(lat: float, lon: float, out_jpg: Path, z: int = 17) -> 
     crop = ImageEnhance.Sharpness(ImageEnhance.Contrast(crop).enhance(1.08)).enhance(1.12)
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
     crop.save(out_jpg, quality=92)
+    if cached_path:
+        try:
+            cached_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_c = cached_path.with_suffix(".tmp.jpg")
+            shutil.copyfile(out_jpg, tmp_c)
+            tmp_c.replace(cached_path)
+        except Exception:
+            pass
     return out_jpg
 
 
-def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 15, max_sec: float = 8.0) -> List[Image.Image]:
+def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 12, max_sec: float = 7.0) -> List[Path]:
+    """Download Pixabay B-roll in streamed chunks and return disk JPEG paths (zero-RAM streaming, prevents OOM!)."""
     pb_key = settings.PIXABAY_API_KEY
     mp4_path = work_dir / "broll_src.mp4"
+    ff_threads = os.getenv("FFMPEG_THREADS", "1")
     if pb_key and not mp4_path.exists():
         for q in [query, "city skyline aerial buildings", "finance technology abstract"]:
             if not q:
@@ -420,22 +451,24 @@ def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 15, ma
             try:
                 url = f"https://pixabay.com/api/videos/?key={pb_key}&q={urllib.parse.quote(q)}&per_page=8"
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=15) as r:
+                with urllib.request.urlopen(req, timeout=12) as r:
                     hits = json.loads(r.read()).get("hits", [])
                 for hit in hits:
                     if hit.get("duration", 0) >= 5:
-                        v = (hit.get("videos") or {}).get("medium") or (hit.get("videos") or {}).get("large")
+                        vids = hit.get("videos") or {}
+                        # Prefer small/medium to keep download & memory footprint tiny
+                        v = vids.get("small") or vids.get("medium") or vids.get("large")
                         if v and v.get("url"):
                             req2 = urllib.request.Request(v["url"], headers={"User-Agent": "Mozilla/5.0"})
-                            with urllib.request.urlopen(req2, timeout=35) as r2, open(mp4_path, "wb") as wf:
-                                wf.write(r2.read())
+                            with urllib.request.urlopen(req2, timeout=25) as r2, open(mp4_path, "wb") as wf:
+                                shutil.copyfileobj(r2, wf, 65536)
                             break
-                if mp4_path.exists():
+                if mp4_path.exists() and mp4_path.stat().st_size > 10_000:
                     break
             except Exception as exc:
                 logger.warning("Pixabay B-roll warn (%s): %s", q, exc)
 
-    frames: List[Image.Image] = []
+    frame_paths: List[Path] = []
     if mp4_path.exists() and mp4_path.stat().st_size > 10_000:
         out_pat = str(work_dir / "broll_%04d.jpg")
         vf = (
@@ -443,14 +476,15 @@ def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 15, ma
             "crop=1080:1920,eq=contrast=1.08:saturation=0.92:brightness=-0.04"
         )
         subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-t", f"{max_sec:.2f}", "-i", str(mp4_path), "-vf", vf, "-q:v", "4", out_pat],
+            ["ffmpeg", "-y", "-v", "error", "-threads", ff_threads, "-t", f"{max_sec:.2f}", "-i", str(mp4_path), "-vf", vf, "-q:v", "4", out_pat],
             check=False,
         )
-        for p in sorted(work_dir.glob("broll_*.jpg")):
-            frames.append(Image.open(p).convert("RGB"))
-    if not frames:
-        frames = [build_midnight_radar_canvas()]
-    return frames
+        frame_paths = sorted(work_dir.glob("broll_*.jpg"))
+        try:
+            mp4_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return frame_paths
 
 
 def _synth_voice_block(
@@ -676,10 +710,14 @@ def _mix_master_audio(vo_wav: Path, sfx_events: List[Tuple[float, str, float]], 
         wf.setframerate(SR)
         wf.writeframes((np.clip(mix, -0.98, 0.98) * 32767.0).astype(np.int16).tobytes())
 
+    del mix, vo
+    gc.collect()
+
     # Broadcast loudness normalization (-13.2 LUFS)
+    ff_threads = os.getenv("FFMPEG_THREADS", "1")
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error", "-i", str(raw_mix),
+            "ffmpeg", "-y", "-v", "error", "-threads", ff_threads, "-i", str(raw_mix),
             "-af", "loudnorm=I=-13.2:TP=-1.2:LRA=6",
             "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", str(out_wav),
         ],
@@ -799,7 +837,9 @@ def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path) -> Path:
     draw_c_text(d, 540, 1450, ticker, ft, C_WHITE)
 
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
-    bg.convert("RGB").save(out_jpg, quality=94)
+    tmp_jpg = out_jpg.with_suffix(".tmp.jpg")
+    bg.convert("RGB").save(tmp_jpg, format="JPEG", quality=93)
+    tmp_jpg.replace(out_jpg)
     return out_jpg
 
 
@@ -936,11 +976,13 @@ def render_single_scene_frame(
     sc: Dict[str, Any],
     lt: float,
     base_canvas: Image.Image,
-    sat_img: Image.Image,
-    broll_frames: List[Image.Image],
+    sat_img: Optional[Image.Image],
+    broll_frames: Sequence[Union[Image.Image, Path]],
     props_cache: Dict[str, Image.Image],
     fonts: Dict[str, Any],
     loc_cfg: Dict[str, Any],
+    broll_cache: Optional[Dict[str, Any]] = None,
+    broll_fps: int = 12,
 ) -> Image.Image:
     tpl = sc.get("template") or "dossier_card"
     h1 = _sanitize_text(sc.get("headline1") or sc.get("headline") or "").upper()
@@ -955,7 +997,7 @@ def render_single_scene_frame(
 
     # 1. SATELLITE -> REAL B-ROLL OPENING
     if tpl == "satellite_broll":
-        if lt < 2.35:
+        if lt < 2.35 and sat_img is not None:
             zm = 1.0 + 0.045 * ease_out_cubic(lt / 2.35)
             sw, sh = sat_img.size
             cw, ch = int(W / zm), int(H / zm)
@@ -975,8 +1017,24 @@ def render_single_scene_frame(
             do.text((px + 44, py + 6), _sanitize_text(loc_cfg.get("pin_sub", "HỒ SƠ 2026"))[:26], font=fonts["b22"], fill=C_CYAN)
             fr.paste(ov, (0, 0), ov)
         else:
-            bt = lt - 2.35
-            fr = broll_frames[int(bt * 15) % len(broll_frames)].copy()
+            bt = max(0.0, lt - 2.35)
+            if not broll_frames:
+                fr = base_canvas.copy()
+            else:
+                b_idx = int(bt * broll_fps) % len(broll_frames)
+                item = broll_frames[b_idx]
+                if isinstance(item, Path):
+                    if broll_cache is not None and broll_cache.get("idx") == b_idx and broll_cache.get("img") is not None:
+                        fr = broll_cache["img"].copy()
+                    else:
+                        with Image.open(item) as bim:
+                            loaded = bim.convert("RGB")
+                        if broll_cache is not None:
+                            broll_cache["idx"] = b_idx
+                            broll_cache["img"] = loaded
+                        fr = loaded.copy()
+                else:
+                    fr = item.copy()
             ov = Image.new("RGBA", (W, H), (8, 13, 22, 136))
             do = ImageDraw.Draw(ov)
             yo = int((1.0 - ease_out_back(min(1.0, bt / 0.45))) * 45)
@@ -1263,20 +1321,23 @@ def render_hosovimo_episode(
         if on_progress:
             on_progress(p, msg)
 
-    prog(8, "Tải bản đồ vệ tinh Esri thật & B-roll 1080p Pixabay...")
+    prog(6, "Tải bản đồ vệ tinh Esri thật...")
     loc_key = episode.get("location_preset") or "hanoi_center"
     loc_cfg = dict(LOCATION_PRESETS.get(loc_key, LOCATION_PRESETS["hanoi_center"]))
-    if episode.get("custom_lat") and episode.get("custom_lon"):
+    has_custom_loc = bool(episode.get("custom_lat") and episode.get("custom_lon"))
+    if has_custom_loc:
         loc_cfg["lat"] = float(episode["custom_lat"])
         loc_cfg["lon"] = float(episode["custom_lon"])
-    sat_jpg = fetch_esri_satellite(loc_cfg["lat"], loc_cfg["lon"], work_dir / "sat.jpg")
-    sat_img = Image.open(sat_jpg).convert("RGB")
-    broll_frames = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=15, max_sec=8.0)
+    sat_jpg = fetch_esri_satellite(loc_cfg["lat"], loc_cfg["lon"], work_dir / "sat.jpg", cache_key=None if has_custom_loc else loc_key)
+    sat_img: Optional[Image.Image] = Image.open(sat_jpg).convert("RGB")
+
+    prog(12, "Tải & tách khung B-roll 1080p Pixabay (chế độ tiết kiệm RAM)...")
+    broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=12, max_sec=7.0)
 
     voice_key = episode.get("voice_key") or "north_male"
     v_catalog = get_voice_catalog()
     v_meta = v_catalog.get(voice_key, v_catalog["north_male"])
-    prog(22, f"Thu 3 khối giọng {v_meta['label']} & đồng bộ phụ đề từng chữ...")
+    prog(18, f"Thu âm giọng {v_meta['label']} (khối 1/3)...")
     scenes = episode.get("scenes") or []
     assert len(scenes) >= 3, "Cần tối thiểu 3 cảnh để dựng video."
 
@@ -1295,6 +1356,7 @@ def render_hosovimo_episode(
     for gi, grp in enumerate(groups):
         if not grp:
             continue
+        prog(18 + gi * 8, f"Thu âm & đồng bộ phụ đề giọng {v_meta['label']} (khối {gi + 1}/{len(groups)})...")
         grp_text = " ".join(str(s.get("narration", "")).strip() for s in grp)
         bw = work_dir / f"vo_blk_{gi}.wav"
         _synth_voice_block(grp_text, bw, voice_key=voice_key)
@@ -1349,10 +1411,18 @@ def render_hosovimo_episode(
     theme = _get_theme(episode)
     frame_style = episode.get("frame_style") or "tiktok_frame"
     base_canvas = build_midnight_radar_canvas(theme)
-    props_cache = {p["id"]: load_sticker_prop(p["id"], 500) for p in PROP_CATALOG}
+    needed_props = {"compass", "vault", "signpost"}
+    for sc in scenes:
+        if sc.get("prop"):
+            needed_props.add(sc["prop"])
+        if sc.get("prop2"):
+            needed_props.add(sc["prop2"])
+    props_cache = {pid: load_sticker_prop(pid, 500) for pid in needed_props}
+    broll_cache: Dict[str, Any] = {"idx": -1, "img": None}
     brand = episode.get("brand_name") or ""
     total_frames = int(round(total_dur * fps))
     ff_threads = os.getenv("FFMPEG_THREADS", "1")
+    tmp_mp4 = STORAGE_ROOT / f"hsvm_{ep_id}.tmp.mp4"
 
     cmd = [
         "ffmpeg", "-y", "-v", "error",
@@ -1360,10 +1430,10 @@ def render_hosovimo_episode(
         "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(fps),
         "-i", "-", "-i", str(master_wav),
         "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-threads", ff_threads,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", ff_threads,
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         "-c:a", "aac", "-b:a", "192k", "-ar", str(SR),
-        "-shortest", str(out_mp4),
+        "-shortest", str(tmp_mp4),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
@@ -1381,7 +1451,16 @@ def render_hosovimo_episode(
         lt = gt - w0
         sc = scenes[s_idx]
 
-        fr = render_single_scene_frame(sc, lt, base_canvas, sat_img, broll_frames, props_cache, fonts, loc_cfg)
+        # Free Scene-1 satellite/B-roll memory once we move past Scene 1
+        if s_idx > 0 and (sat_img is not None or broll_cache.get("img") is not None):
+            sat_img = None
+            broll_cache["img"] = None
+            broll_cache["idx"] = -1
+
+        fr = render_single_scene_frame(
+            sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
+            broll_cache=broll_cache, broll_fps=12,
+        )
         if s_idx > 0 and lt < trans_dur:
             tp = lt / trans_dur
             fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
@@ -1391,26 +1470,29 @@ def render_hosovimo_episode(
         proc.stdin.write(fr.convert("RGB").tobytes())
 
         pct = 50 + int(47 * (fi / max(1, total_frames)))
-        if pct >= last_pct + 5:
+        if pct >= last_pct + 3:
             last_pct = pct
             prog(pct, f"Đang dựng hình {fi}/{total_frames} khung ({pct}%)...")
 
     proc.stdin.close()
     rc = proc.wait()
     if rc != 0:
+        tmp_mp4.unlink(missing_ok=True)
         raise RuntimeError(f"FFmpeg encode failed with code {rc}")
+    tmp_mp4.replace(out_mp4)
 
-    # Clean temp scratch directory
+    # Clean temp scratch directory & release memory
     try:
-        import shutil
         shutil.rmtree(work_dir, ignore_errors=True)
     except Exception:
         pass
+    gc.collect()
 
-    prog(100, "Hoàn tất xuất video MP4 + ảnh bìa 3:4!")
+    ts = int(time.time())
+    prog(100, "Hoàn tất xuất video MP4 + ảnh bìa!")
     return (
-        settings.asset_url(f"/api/v1/assets/videos/{out_mp4.name}"),
-        settings.asset_url(f"/api/v1/assets/images/{out_thumb.name}"),
+        settings.asset_url(f"/api/v1/assets/videos/{out_mp4.name}?v={ts}"),
+        settings.asset_url(f"/api/v1/assets/images/{out_thumb.name}?v={ts}"),
     )
 
 

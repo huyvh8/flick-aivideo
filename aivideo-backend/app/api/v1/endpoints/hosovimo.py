@@ -55,11 +55,26 @@ def _save_episode(ep: Dict[str, Any]) -> Dict[str, Any]:
     return ep
 
 
+STALE_RENDER_SEC = 240  # Auto-recover if worker was killed/restarted mid-render
+
+
+def _normalize_stale_render(ep: Dict[str, Any]) -> Dict[str, Any]:
+    if ep.get("status") == "RENDERING":
+        age = int(time.time()) - int(ep.get("updated_at") or 0)
+        if age > STALE_RENDER_SEC:
+            ep["status"] = "FAILED"
+            ep["error"] = "Tiến trình dựng trước bị gián đoạn — hãy bấm Xuất lại Video MP4."
+            ep["step_message"] = "Bị gián đoạn, sẵn sàng xuất lại."
+            _save_episode(ep)
+    return ep
+
+
 def _load_episode(ep_id: str) -> Dict[str, Any]:
     p = _ep_path(ep_id)
     if not p.exists():
         raise HTTPException(status_code=404, detail="Không tìm thấy dự án này.")
-    return json.loads(p.read_text(encoding="utf-8"))
+    ep = json.loads(p.read_text(encoding="utf-8"))
+    return _normalize_stale_render(ep)
 
 
 class AnalyzeReferenceRequest(BaseModel):
@@ -81,6 +96,7 @@ class GenerateScriptRequest(BaseModel):
 
 class RenderRequest(BaseModel):
     fps: int = Field(default=30, ge=24, le=60)
+    force: bool = Field(default=False)
 
 
 @router.get("/meta")
@@ -135,7 +151,7 @@ async def list_episodes():
     items: List[Dict[str, Any]] = []
     for p in EPISODES_DIR.glob("*.json"):
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
+            d = _normalize_stale_render(json.loads(p.read_text(encoding="utf-8")))
             items.append({
                 "id": d.get("id"),
                 "title": d.get("title"),
@@ -230,7 +246,7 @@ async def preview_thumb(ep_id: str):
 @router.post("/episodes/{ep_id}/render")
 async def start_render(ep_id: str, req: RenderRequest = RenderRequest()):
     ep = _load_episode(ep_id)
-    if ep.get("status") == "RENDERING":
+    if ep.get("status") == "RENDERING" and not req.force:
         return ep
     ep["status"] = "RENDERING"
     ep["progress"] = 3

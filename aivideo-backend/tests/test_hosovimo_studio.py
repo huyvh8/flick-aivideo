@@ -54,6 +54,16 @@ def test_hosovimo_all_9_templates_and_cover_render(tmp_path):
         _draw_broadcast_chrome(fr, "", sc["kicker"], sc["source"], idx + 1, 9, 5.0, 60.0, fonts, theme=THEME_CATALOG["cyan_radar"], frame_style="tiktok_frame")
         _draw_broadcast_chrome(fr, "", sc["kicker"], "", idx + 1, 9, 5.0, 60.0, fonts, theme=THEME_CATALOG["crimson_pulse"], frame_style="minimal_clean")
 
+    # Verify streaming Path-based B-roll (zero-RAM) & single-frame cache
+    broll_jpg = tmp_path / "broll_0001.jpg"
+    Image.new("RGB", (1080, 1920), (14, 24, 38)).save(broll_jpg)
+    broll_cache = {"idx": -1, "img": None}
+    fr_path = render_single_scene_frame(
+        {"id": 1, "template": "satellite_broll", "kicker": "TEST", "headline1": "H1", "headline2": "H2", "hero_stat": "99%", "items": []},
+        3.5, base, sat, [broll_jpg], props, fonts, loc, broll_cache=broll_cache, broll_fps=12,
+    )
+    assert fr_path.size == (1080, 1920) and broll_cache["idx"] == 0 and broll_cache["img"] is not None
+
     # Verify cover thumbnail across all 3 themes & blank brand_name
     for tid in THEME_CATALOG:
         ep = {

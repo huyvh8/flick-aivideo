@@ -156,6 +156,7 @@ export default function UniversalVideoStudioPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdatingThumb, setIsUpdatingThumb] = useState(false);
+  const [thumbRetry, setThumbRetry] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -214,6 +215,10 @@ export default function UniversalVideoStudioPage() {
       if (audioRef.current) audioRef.current.pause();
     };
   }, [loadEpisodes]);
+
+  useEffect(() => {
+    setThumbRetry(0);
+  }, [activeEp?.thumb_url]);
 
   // Poll while rendering
   useEffect(() => {
@@ -346,7 +351,7 @@ export default function UniversalVideoStudioPage() {
     }
   };
 
-  const handleStartRender = async () => {
+  const handleStartRender = async (force = false) => {
     if (!activeEp) return;
     setErrorMsg(null);
     const saved = await saveActiveEpisode(activeEp);
@@ -354,7 +359,7 @@ export default function UniversalVideoStudioPage() {
     const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${saved.id}/render`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fps }),
+      body: JSON.stringify({ fps, force }),
     });
     if (res.ok) {
       setActiveEp(await res.json());
@@ -920,8 +925,14 @@ export default function UniversalVideoStudioPage() {
                     />
                   ) : activeEp.thumb_url ? (
                     <img
-                      src={`${API_BASE_URL}${activeEp.thumb_url}`}
-                      alt="Cover preview"
+                      key={`${activeEp.thumb_url}_${thumbRetry}`}
+                      src={`${API_BASE_URL}${activeEp.thumb_url}${activeEp.thumb_url.includes("?") ? "&" : "?"}r=${thumbRetry}`}
+                      alt="Ảnh bìa 9:16"
+                      onError={() => {
+                        if (thumbRetry < 3) {
+                          setTimeout(() => setThumbRetry((n) => n + 1), 1500);
+                        }
+                      }}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -1018,7 +1029,16 @@ export default function UniversalVideoStudioPage() {
                         style={{ width: `${Math.max(4, activeEp.progress)}%` }}
                       />
                     </div>
-                    <div className="text-[11px] text-slate-400">{activeEp.step_message}</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[11px] text-slate-400">{activeEp.step_message}</div>
+                      <button
+                        type="button"
+                        onClick={() => handleStartRender(true)}
+                        className="text-[11px] text-amber-300 hover:underline shrink-0"
+                      >
+                        Chạy lại
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -1032,7 +1052,7 @@ export default function UniversalVideoStudioPage() {
                 <button
                   type="button"
                   disabled={activeEp.status === "RENDERING"}
-                  onClick={handleStartRender}
+                  onClick={() => handleStartRender(false)}
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-[#22D3EE] to-[#06b6d4] hover:brightness-110 disabled:opacity-50 text-[#0B1018] font-extrabold text-sm shadow-lg shadow-cyan-500/20 transition"
                 >
                   <Film className="w-4 h-4" />
