@@ -147,7 +147,7 @@ export default function UniversalVideoStudioPage() {
   const [episodeCode, setEpisodeCode] = useState("");
   const [locationPreset, setLocationPreset] = useState("hanoi_center");
   const [brollQuery, setBrollQuery] = useState("");
-  const [fps, setFps] = useState<number>(30);
+  const [fps, setFps] = useState<number>(24);
 
   // Active project state
   const [activeEp, setActiveEp] = useState<StudioEpisode | null>(null);
@@ -709,8 +709,8 @@ export default function UniversalVideoStudioPage() {
                     onChange={(e) => setFps(Number(e.target.value))}
                     className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
                   >
-                    <option value={30}>30 FPS (Nhanh ~2 phút)</option>
-                    <option value={60}>60 FPS (Siêu mượt ~4 phút)</option>
+                    <option value={24}>24 FPS · Chuẩn TikTok HD (Nhanh ~1 phút)</option>
+                    <option value={30}>30 FPS · Mượt HD (~1,5 phút)</option>
                   </select>
                 </div>
               </div>

@@ -29,7 +29,7 @@ sse-starlette>=2.1.2
 numpy>=1.26.0
 pillow>=10.3.0
 moviepy>=1.0.3
-edge-tts>=6.1.12
+edge-tts>=7.2.0
 gTTS>=2.5.1
 playwright>=1.46.0
 
