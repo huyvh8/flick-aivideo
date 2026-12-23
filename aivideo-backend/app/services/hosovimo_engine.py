@@ -261,7 +261,24 @@ def get_font(weight: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
+def _mix_rgb(fg: Tuple[int, ...], bg: Tuple[int, int, int] = C_BG_DARK, alpha: Optional[float] = None) -> Tuple[int, int, int]:
+    if alpha is None:
+        a = (fg[3] / 255.0) if len(fg) >= 4 else 1.0
+    else:
+        a = alpha
+    return (
+        int(fg[0] * a + bg[0] * (1.0 - a)),
+        int(fg[1] * a + bg[1] * (1.0 - a)),
+        int(fg[2] * a + bg[2] * (1.0 - a)),
+    )
+
+
 def draw_rounded(d: ImageDraw.ImageDraw, box: Tuple[int, int, int, int], radius: int, fill: Any, outline: Any = None, width: int = 0) -> None:
+    if d.mode == "RGB":
+        if isinstance(fill, tuple) and len(fill) == 4:
+            fill = None if fill[3] == 0 else _mix_rgb(fill)
+        if isinstance(outline, tuple) and len(outline) == 4:
+            outline = None if outline[3] == 0 else _mix_rgb(outline)
     d.rounded_rectangle(box, radius=radius, fill=fill, outline=outline, width=width)
 
 
@@ -872,24 +889,24 @@ def _draw_broadcast_chrome(
     th = theme or THEME_CATALOG["amber_night"]
     acc = th["accent"]
     acc2 = th["accent2"]
-    d = ImageDraw.Draw(frame, "RGBA")
+    d = ImageDraw.Draw(frame)
 
     if frame_style == "tiktok_frame":
-        draw_rounded(d, (24, 72, W - 24, H - 108), 32, (0, 0, 0, 0), outline=(acc[0], acc[1], acc[2], 82), width=3)
+        draw_rounded(d, (24, 72, W - 24, H - 108), 32, None, outline=_mix_rgb(acc, th["bg_dark"], 0.36), width=3)
 
     prog = max(0.0, min(1.0, gt / max(0.1, total_dur)))
-    d.rectangle((56, 102, 1024, 106), fill=(32, 42, 60, 180))
+    d.rectangle((56, 102, 1024, 106), fill=(32, 42, 60))
     d.rectangle((56, 102, 56 + int(968 * prog), 106), fill=acc)
 
     if frame_style == "tiktok_frame":
-        draw_rounded(d, (56, 114, 1024, 174), 14, (12, 18, 29, 218), outline=(acc[0], acc[1], acc[2], 120), width=2)
+        draw_rounded(d, (56, 114, 1024, 174), 14, (12, 18, 29), outline=_mix_rgb(acc, (12, 18, 29), 0.50), width=2)
         pulse = 0.65 + 0.35 * math.sin(gt * 5.2)
-        d.ellipse((78, 136, 94, 152), fill=(acc[0], acc[1], acc[2], int(255 * pulse)))
+        d.ellipse((78, 136, 94, 152), fill=_mix_rgb(acc, (12, 18, 29), pulse))
         b_txt = _sanitize_text(brand).upper()[:18]
         if b_txt:
             d.text((108, 130), b_txt, font=fonts["b24"], fill=acc)
             sep_x = int(124 + d.textlength(b_txt, font=fonts["b24"]))
-            d.line([(sep_x, 128), (sep_x, 160)], fill=(70, 86, 112, 180), width=2)
+            d.line([(sep_x, 128), (sep_x, 160)], fill=(70, 86, 112), width=2)
             d.text((sep_x + 16, 131), _sanitize_text(kicker).upper()[:30], font=fonts["b22"], fill=C_WHITE)
         else:
             d.text((108, 131), _sanitize_text(kicker).upper()[:42], font=fonts["b24"], fill=C_WHITE)
@@ -899,7 +916,7 @@ def _draw_broadcast_chrome(
         src_txt = f"NGUỒN: {_sanitize_text(source)[:56]}"
         sw = d.textlength(src_txt, font=fonts["b22"])
         sx0 = int(505 - (sw + 34) / 2)
-        draw_rounded(d, (sx0, 1416, sx0 + int(sw + 34), 1456), 10, (12, 18, 29, 205), outline=(65, 86, 118, 175), width=2)
+        draw_rounded(d, (sx0, 1416, sx0 + int(sw + 34), 1456), 10, (12, 18, 29), outline=(65, 86, 118), width=2)
         d.text((sx0 + 17, 1423), src_txt, font=fonts["b22"], fill=(196, 210, 232))
 
 
@@ -918,7 +935,7 @@ def _draw_safe_subtitle(
     if not active:
         return
     ws = active["words"]
-    d = ImageDraw.Draw(frame, "RGBA")
+    d = ImageDraw.Draw(frame)
     space_w = d.textlength(" ", font=f_sub)
     total_w = sum(d.textlength(w["text"], font=f_sub) for w in ws) + space_w * max(0, len(ws) - 1)
     lines = [ws[: len(ws) // 2], ws[len(ws) // 2 :]] if (total_w > 780 and len(ws) >= 4) else [ws]
@@ -928,7 +945,8 @@ def _draw_safe_subtitle(
     box_w = int(min(840, max_lw + 48))
     cx = 505
     bx0, by0 = cx - box_w // 2, 1525 - box_h // 2
-    draw_rounded(d, (bx0, by0, bx0 + box_w, by0 + box_h), 18, (10, 15, 24, 222), outline=(accent[0], accent[1], accent[2], 115), width=2)
+    draw_rounded(d, (bx0, by0, bx0 + box_w, by0 + box_h), 18, (10, 15, 24), outline=_mix_rgb(accent, (10, 15, 24), 0.48), width=2)
+    hi_bg = _mix_rgb(accent, (10, 15, 24), 0.20)
     for li, ln in enumerate(lines):
         lw = sum(d.textlength(w["text"], font=f_sub) for w in ln) + space_w * max(0, len(ln) - 1)
         x = cx - lw / 2.0
@@ -940,8 +958,8 @@ def _draw_safe_subtitle(
             col = accent if is_now else (C_WHITE if is_past else (210, 218, 232))
             if is_now:
                 ww = d.textlength(wt, font=f_sub)
-                draw_rounded(d, (int(x - 6), int(y - 3), int(x + ww + 6), int(y + 44)), 8, (accent[0], accent[1], accent[2], 40))
-            d.text((x + 2, y + 2), wt, font=f_sub, fill=(0, 0, 0, 180))
+                draw_rounded(d, (int(x - 6), int(y - 3), int(x + ww + 6), int(y + 44)), 8, hi_bg)
+            d.text((x + 2, y + 2), wt, font=f_sub, fill=(4, 6, 10))
             d.text((x, y), wt, font=f_sub, fill=col)
             x += d.textlength(wt, font=f_sub) + space_w
 
@@ -1072,7 +1090,7 @@ def render_single_scene_frame(
         return fr
 
     fr = base_canvas.copy()
-    d = ImageDraw.Draw(fr, "RGBA")
+    d = ImageDraw.Draw(fr)
     f_h1 = fonts["k48"] if d.textlength(h1, font=fonts["k48"]) <= 960 else fonts["k40"]
     f_h2 = fonts["k40"] if d.textlength(h2, font=fonts["k40"]) <= 960 else fonts["k32"]
     draw_c_text(d, 540, 210, h1, f_h1, C_WHITE)
@@ -1096,7 +1114,7 @@ def render_single_scene_frame(
                 val = _sanitize_text(str(it.get("value", ""))).upper()[:18]
                 vw = d.textlength(val, font=fonts["k40"])
                 col = cols[idx % 3]
-                draw_rounded(d, (80, cy + 32, 80 + int((vw + 22) * rp), cy + 84), 10, (col[0], col[1], col[2], 66))
+                draw_rounded(d, (80, cy + 32, 80 + int((vw + 22) * rp), cy + 84), 10, _mix_rgb(col, C_PAPER, 0.26))
                 d.text((90, cy + 34), val, font=fonts["k40"], fill=C_INK)
             cy += 112
         p_b = ease_out_back(max(0.0, min(1.0, (lt - 2.6) / 0.5)))
@@ -1152,7 +1170,7 @@ def render_single_scene_frame(
                 drawn.append((pts[si][0] + (pts[si + 1][0] - pts[si][0]) * f, pts[si][1] + (pts[si + 1][1] - pts[si][1]) * f))
                 break
         if len(drawn) >= 2:
-            d.polygon(drawn + [(drawn[-1][0], 815), (drawn[0][0], 815)], fill=(245, 166, 35, 36))
+            d.polygon(drawn + [(drawn[-1][0], 815), (drawn[0][0], 815)], fill=_mix_rgb(C_AMBER, (13, 20, 33), 0.16))
             for si in range(len(drawn) - 1):
                 d.line([drawn[si], drawn[si + 1]], fill=C_AMBER if si < 2 else C_RED, width=9)
         lbl0 = _sanitize_text(items[0]["label"])[:16] if len(items) > 0 else "ĐẦU KỲ"
@@ -1433,17 +1451,18 @@ def render_hosovimo_episode(
     props_cache = {pid: load_sticker_prop(pid, 500) for pid in needed_props}
     broll_cache: Dict[str, Any] = {"idx": -1, "img": None}
     brand = episode.get("brand_name") or ""
-    total_frames = int(round(total_dur * fps))
+    pipe_fps = 15 if fps <= 30 else 20  # Halves rgb24->yuv420p swscale & pipe CPU while outputting full 30/60fps MP4
+    total_frames = int(round(total_dur * pipe_fps))
     ff_threads = os.getenv("FFMPEG_THREADS", "1")
     tmp_mp4 = STORAGE_ROOT / f"hsvm_{ep_id}.tmp.mp4"
 
     cmd = [
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-vcodec", "rawvideo",
-        "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(fps),
+        "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(pipe_fps),
         "-i", "-", "-i", str(master_wav),
         "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "libx264", "-preset", "superfast", "-crf", "21",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-r", str(fps),
         "-x264-params", f"rc-lookahead=6:ref=1:bframes=0:threads={ff_threads}",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         "-c:a", "aac", "-b:a", "192k", "-ar", str(SR),
@@ -1463,13 +1482,14 @@ def render_hosovimo_episode(
 
     trans_dur = 0.20
     last_pct = 50
-    step_stride = max(1, int(round(fps / 15.0)))  # 2 for 30fps, 4 for 60fps -> crisp 15Hz motion graphics
+    step_stride = max(1, int(round(pipe_fps / 10.0)))
     last_raw: Optional[bytes] = None
     last_key: Optional[Tuple[Any, ...]] = None
+    settled_scene: Dict[str, Any] = {"idx": -1, "img": None}
     _PASTE_CACHE.clear()
 
     for fi in range(total_frames):
-        gt = fi / fps
+        gt = fi / pipe_fps
         s_idx = len(scene_windows) - 1
         for i, (w0, w1) in enumerate(scene_windows):
             if w0 <= gt < w1:
@@ -1487,25 +1507,28 @@ def render_hosovimo_episode(
 
         tpl = sc.get("template") or "dossier_card"
         sub_st = _active_sub_state(gt)
-        is_dynamic = (
-            tpl in ("satellite_broll", "balance_scale")
-            or (s_idx > 0 and lt < trans_dur)
-            or lt < 3.6
-        )
+        settle_t = 999.0 if tpl == "satellite_broll" else (4.2 if tpl == "balance_scale" else 3.4)
+        is_dynamic = (s_idx > 0 and lt < trans_dur) or lt < settle_t
         if is_dynamic:
             frame_key: Tuple[Any, ...] = (s_idx, fi // step_stride, sub_st)
         else:
-            # Settled hold tail: redraw only when active subtitle word changes or every ~0.35s for progress bar
-            frame_key = (s_idx, "hold", sub_st, fi // max(step_stride, int(fps * 0.35)))
+            # Settled hold tail: redraw chrome+sub onto cached scene only when word changes or every ~0.5s
+            frame_key = (s_idx, "hold", sub_st, fi // max(step_stride, int(pipe_fps * 0.5)))
 
         if last_raw is None or frame_key != last_key:
-            fr = render_single_scene_frame(
-                sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
-                broll_cache=broll_cache, broll_fps=12,
-            )
-            if s_idx > 0 and lt < trans_dur:
-                tp = lt / trans_dur
-                fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
+            if not is_dynamic and settled_scene["idx"] == s_idx and settled_scene["img"] is not None:
+                fr = settled_scene["img"].copy()
+            else:
+                fr = render_single_scene_frame(
+                    sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
+                    broll_cache=broll_cache, broll_fps=12,
+                )
+                if s_idx > 0 and lt < trans_dur:
+                    tp = lt / trans_dur
+                    fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
+                elif not is_dynamic:
+                    settled_scene["idx"] = s_idx
+                    settled_scene["img"] = fr.copy()
 
             _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts, theme=theme, frame_style=frame_style)
             _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"], accent=theme["accent"])
@@ -1515,14 +1538,15 @@ def render_hosovimo_episode(
 
         proc.stdin.write(last_raw)
 
-        if fi % 150 == 149:
+        if fi % 200 == 199:
             gc.collect()
 
         pct = 50 + int(47 * (fi / max(1, total_frames)))
-        if pct >= last_pct + 3:
+        if pct >= last_pct + 4:
             last_pct = pct
             prog(pct, f"Đang dựng hình {fi}/{total_frames} khung ({pct}%)...")
 
+    settled_scene["img"] = None
     last_raw = None
     _PASTE_CACHE.clear()
     proc.stdin.close()
