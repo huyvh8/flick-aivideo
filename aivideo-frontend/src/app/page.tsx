@@ -25,6 +25,8 @@ import {
   Plus,
   Wand2,
   X,
+  Gauge,
+  FolderKanban,
 } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -89,11 +91,10 @@ interface SavedStyleProfile {
   tone: string;
   custom_instructions: string;
   voice_key: string;
-  theme_id: string;
   frame_style: string;
+  default_fps?: number;
   brand_name: string;
   location_preset: string;
-  suggested_broll_query: string;
   created_at?: number;
   updated_at?: number;
 }
@@ -102,7 +103,6 @@ interface StudioEpisode {
   id: string;
   title: string;
   brand_name: string;
-  episode_code: string;
   location_preset: string;
   broll_query: string;
   topic?: string;
@@ -111,8 +111,8 @@ interface StudioEpisode {
   style_profile_id?: string;
   style_profile_name?: string;
   voice_key: string;
-  theme_id: string;
   frame_style: string;
+  fps?: number;
   tiktok_caption: string;
   pinned_comment: string;
   status: "DRAFT" | "RENDERING" | "COMPLETED" | "FAILED";
@@ -129,10 +129,9 @@ interface StudioEpisode {
 interface EpisodeSummary {
   id: string;
   title: string;
-  episode_code?: string;
   brand_name?: string;
   voice_key?: string;
-  theme_id?: string;
+  fps?: number;
   style_profile_id?: string;
   style_profile_name?: string;
   status: string;
@@ -178,15 +177,16 @@ export default function UniversalVideoStudioPage() {
   const [isAnalyzingRef, setIsAnalyzingRef] = useState(false);
   const [topic, setTopic] = useState("");
   const [voiceKey, setVoiceKey] = useState("north_male");
-  const [themeId, setThemeId] = useState("amber_night");
   const [frameStyle, setFrameStyle] = useState("tiktok_frame");
+  const [fps, setFps] = useState<number>(60);
 
   // Optional advanced inputs (collapsed by default)
   const [brandName, setBrandName] = useState("");
-  const [episodeCode, setEpisodeCode] = useState("");
   const [locationPreset, setLocationPreset] = useState("hanoi_center");
-  const [brollQuery, setBrollQuery] = useState("");
-  const [fps, setFps] = useState<number>(24);
+
+  // Recent projects style manager
+  const [projectGroupByStyle, setProjectGroupByStyle] = useState<boolean>(true);
+  const [projectStyleFilter, setProjectStyleFilter] = useState<string>("ALL");
 
   // Active project state
   const [activeEp, setActiveEp] = useState<StudioEpisode | null>(null);
@@ -224,11 +224,10 @@ export default function UniversalVideoStudioPage() {
   const applyStyleToForm = useCallback((st: SavedStyleProfile) => {
     setActiveStyleId(st.id);
     if (st.voice_key) setVoiceKey(st.voice_key);
-    if (st.theme_id) setThemeId(st.theme_id);
     if (st.frame_style) setFrameStyle(st.frame_style);
+    if (st.default_fps) setFps(st.default_fps);
     setBrandName(st.brand_name || "");
     if (st.location_preset) setLocationPreset(st.location_preset);
-    setBrollQuery(st.suggested_broll_query || "");
     if (st.source_url) setReferenceUrl(st.source_url);
     setRefAnalysis(null);
   }, []);
@@ -335,10 +334,6 @@ export default function UniversalVideoStudioPage() {
         flashStyleNotice(`Đã học & ghim phong cách "${saved.name}" lên trang!`);
       } else {
         setRefAnalysis(data);
-        if (data.style_dna?.recommended_theme) setThemeId(data.style_dna.recommended_theme);
-        if (data.style_dna?.suggested_broll_query && !brollQuery) {
-          setBrollQuery(data.style_dna.suggested_broll_query);
-        }
       }
     } catch (err: any) {
       setErrorMsg(err?.message || "Lỗi phân tích link mẫu.");
@@ -364,11 +359,10 @@ export default function UniversalVideoStudioPage() {
           tone: refAnalysis?.style_dna?.tone || "Tự nhiên, sắc bén, gần gũi như người chia sẻ thật",
           custom_instructions: "",
           voice_key: voiceKey,
-          theme_id: themeId,
           frame_style: frameStyle,
+          default_fps: fps,
           brand_name: brandName.trim(),
           location_preset: locationPreset,
-          suggested_broll_query: brollQuery.trim(),
         }),
       });
       const created: SavedStyleProfile = await res.json();
@@ -402,11 +396,10 @@ export default function UniversalVideoStudioPage() {
           tone: editingStyle.tone,
           custom_instructions: editingStyle.custom_instructions,
           voice_key: editingStyle.voice_key,
-          theme_id: editingStyle.theme_id,
           frame_style: editingStyle.frame_style,
+          default_fps: editingStyle.default_fps || 60,
           brand_name: editingStyle.brand_name,
           location_preset: editingStyle.location_preset,
-          suggested_broll_query: editingStyle.suggested_broll_query,
         }),
       });
       const updated: SavedStyleProfile = await res.json();
@@ -439,11 +432,10 @@ export default function UniversalVideoStudioPage() {
           tone: editingStyle.tone,
           custom_instructions: editingStyle.custom_instructions,
           voice_key: editingStyle.voice_key,
-          theme_id: editingStyle.theme_id,
           frame_style: editingStyle.frame_style,
+          default_fps: editingStyle.default_fps || 60,
           brand_name: editingStyle.brand_name,
           location_preset: editingStyle.location_preset,
-          suggested_broll_query: editingStyle.suggested_broll_query,
         }),
       });
       const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}/refine`, {
@@ -525,12 +517,10 @@ export default function UniversalVideoStudioPage() {
           reference_url: referenceUrl.trim(),
           reference_style: !activeStyleId ? refAnalysis || undefined : undefined,
           voice_key: voiceKey,
-          theme_id: themeId,
           frame_style: frameStyle,
+          fps,
           brand_name: brandName.trim(),
-          episode_code: episodeCode.trim(),
           location_preset: locationPreset,
-          broll_query: brollQuery.trim() || undefined,
         }),
       });
       const data = await res.json();
@@ -552,6 +542,7 @@ export default function UniversalVideoStudioPage() {
     if (res.ok) {
       const ep: StudioEpisode = await res.json();
       setActiveEp(ep);
+      if (ep.fps && [30, 60, 120].includes(ep.fps)) setFps(ep.fps);
       setOpenSceneIdx(0);
     }
   };
@@ -641,15 +632,80 @@ export default function UniversalVideoStudioPage() {
     { id: "north_male", label: "Nam Miền Bắc (Hà Nội)", desc: "Ấm áp, sắc bén, kể chuyện cuốn", preview_url: "/api/v1/hosovimo/voice-preview/north_male" },
     { id: "north_female", label: "Nữ Miền Bắc (Hà Nội)", desc: "Trong trẻo, rõ chữ, truyền cảm", preview_url: "/api/v1/hosovimo/voice-preview/north_female" },
   ];
-  const themes = meta?.themes || [
-    { id: "amber_night", label: "Vàng Đêm · Phân tích", hex: "#F5A623" },
-    { id: "cyan_radar", label: "Xanh Radar · Công nghệ", hex: "#22D3EE" },
-    { id: "crimson_pulse", label: "Đỏ Tin Nóng · Cảnh báo", hex: "#F43F5E" },
-  ];
   const frameStyles = meta?.frame_styles || [
     { id: "tiktok_frame", label: "Khung TikTok chuẩn", desc: "Viền mảnh + thanh tiêu đề + phụ đề an toàn" },
     { id: "minimal_clean", label: "Tối giản (không viền)", desc: "Chỉ giữ tiến độ + phụ đề" },
   ];
+  const fpsOptions = [
+    { value: 30, label: "30 FPS · Tiêu chuẩn", desc: "Mượt ổn định, xuất nhanh" },
+    { value: 60, label: "60 FPS · Mượt TikTok", desc: "Chuyển động sắc nét (Khuyên dùng)" },
+    { value: 120, label: "120 FPS · Siêu mượt", desc: "Cực mượt 24Hz đồ họa + 120 FPS" },
+  ];
+
+  // Build style groups for Recent Projects manager
+  const epStyleGroupKey = (ep: EpisodeSummary) => {
+    if (ep.style_profile_id) return `id:${ep.style_profile_id}`;
+    if (ep.style_profile_name) return `name:${ep.style_profile_name}`;
+    return "__NONE__";
+  };
+  const epStyleLabel = (ep: EpisodeSummary) => {
+    if (ep.style_profile_id) {
+      const match = savedStyles.find((s) => s.id === ep.style_profile_id);
+      if (match) return match.name;
+    }
+    return ep.style_profile_name || "Tự do / Chưa gắn phong cách";
+  };
+  const styleFilterOptions = (() => {
+    const map = new Map<string, { key: string; label: string; count: number; styleId?: string }>();
+    for (const ep of episodes) {
+      const key = epStyleGroupKey(ep);
+      const cur = map.get(key);
+      if (cur) {
+        cur.count += 1;
+      } else {
+        map.set(key, {
+          key,
+          label: epStyleLabel(ep),
+          count: 1,
+          styleId: ep.style_profile_id || undefined,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.key === "__NONE__") return 1;
+      if (b.key === "__NONE__") return -1;
+      return b.count - a.count;
+    });
+  })();
+  const filteredEpisodes =
+    projectStyleFilter === "ALL"
+      ? episodes
+      : episodes.filter((ep) => epStyleGroupKey(ep) === projectStyleFilter);
+  const groupedEpisodes = (() => {
+    const groups = new Map<string, { key: string; label: string; styleId?: string; items: EpisodeSummary[] }>();
+    for (const ep of filteredEpisodes) {
+      const key = epStyleGroupKey(ep);
+      const cur = groups.get(key);
+      if (cur) {
+        cur.items.push(ep);
+      } else {
+        groups.set(key, {
+          key,
+          label: epStyleLabel(ep),
+          styleId: ep.style_profile_id || undefined,
+          items: [ep],
+        });
+      }
+    }
+    return Array.from(groups.values()).sort((a, b) => {
+      if (a.key === "__NONE__") return 1;
+      if (b.key === "__NONE__") return -1;
+      const aDef = savedStyles.find((s) => s.id === a.styleId)?.is_default ? 1 : 0;
+      const bDef = savedStyles.find((s) => s.id === b.styleId)?.is_default ? 1 : 0;
+      if (aDef !== bDef) return bDef - aDef;
+      return (b.items[0]?.updated_at || 0) - (a.items[0]?.updated_at || 0);
+    });
+  })();
 
   const totalWords = activeEp
     ? activeEp.scenes.reduce((acc, s) => acc + (s.narration || "").trim().split(/\s+/).filter(Boolean).length, 0)
@@ -740,7 +796,6 @@ export default function UniversalVideoStudioPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   {savedStyles.map((st) => {
                     const selected = activeStyleId === st.id;
-                    const th = themes.find((t) => t.id === st.theme_id);
                     return (
                       <button
                         key={st.id}
@@ -756,10 +811,9 @@ export default function UniversalVideoStudioPage() {
                         }`}
                       >
                         <Pin className={`w-3 h-3 ${st.is_default ? "text-[#F5A623]" : "text-slate-500"}`} />
-                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: th?.hex || "#F5A623" }} />
                         <span className="max-w-[180px] truncate">{st.name}</span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-300 font-normal">
-                          {st.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"}
+                          {st.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"} · {st.default_fps || 60}fps
                         </span>
                         {st.is_default && (
                           <span className="text-[10px] text-[#F5A623] font-bold">Mặc định</span>
@@ -949,20 +1003,11 @@ export default function UniversalVideoStudioPage() {
                             className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
                           />
                         </div>
-                        <div>
+                        <div className="sm:col-span-2">
                           <label className="block text-[11px] text-slate-400 mb-1">Giọng điệu kể chuyện</label>
                           <input
                             value={editingStyle.tone}
                             onChange={(e) => setEditingStyle({ ...editingStyle, tone: e.target.value })}
-                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-slate-400 mb-1">Từ khóa B-roll mặc định (tiếng Anh)</label>
-                          <input
-                            value={editingStyle.suggested_broll_query}
-                            onChange={(e) => setEditingStyle({ ...editingStyle, suggested_broll_query: e.target.value })}
-                            placeholder="VD: stock market charts digital radar"
                             className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
                           />
                         </div>
@@ -980,7 +1025,7 @@ export default function UniversalVideoStudioPage() {
                         </div>
                       </div>
 
-                      {/* Synced Visual/Voice Defaults */}
+                      {/* Synced Voice / Frame / FPS Defaults (no fixed color theme or B-roll keywords!) */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         <div>
                           <label className="block text-[10px] text-slate-400 mb-1">Giọng mặc định</label>
@@ -995,18 +1040,6 @@ export default function UniversalVideoStudioPage() {
                           </select>
                         </div>
                         <div>
-                          <label className="block text-[10px] text-slate-400 mb-1">Tông màu mặc định</label>
-                          <select
-                            value={editingStyle.theme_id}
-                            onChange={(e) => setEditingStyle({ ...editingStyle, theme_id: e.target.value })}
-                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2 py-1.5 text-xs text-white"
-                          >
-                            {themes.map((t) => (
-                              <option key={t.id} value={t.id}>{t.label}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
                           <label className="block text-[10px] text-slate-400 mb-1">Khung TikTok mặc định</label>
                           <select
                             value={editingStyle.frame_style}
@@ -1015,6 +1048,18 @@ export default function UniversalVideoStudioPage() {
                           >
                             {frameStyles.map((fs) => (
                               <option key={fs.id} value={fs.id}>{fs.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-slate-400 mb-1">Độ mượt khung hình</label>
+                          <select
+                            value={editingStyle.default_fps || 60}
+                            onChange={(e) => setEditingStyle({ ...editingStyle, default_fps: Number(e.target.value) })}
+                            className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2 py-1.5 text-xs text-white"
+                          >
+                            {fpsOptions.map((opt) => (
+                              <option key={opt.value} value={opt.value}>{opt.label}</option>
                             ))}
                           </select>
                         </div>
@@ -1089,37 +1134,16 @@ export default function UniversalVideoStudioPage() {
               )}
             </div>
 
-            {/* 2. Prompt / Topic */}
+            {/* 2. Prompt / Topic (Clean — no fixed keyword chips) */}
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  2. Prompt / Ý tưởng &amp; số liệu của bạn
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {(meta?.starters || []).map((st, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => {
-                        setTopic(st.topic);
-                        setLocationPreset(st.location);
-                        setBrollQuery(st.broll_query);
-                        if (st.theme_id) setThemeId(st.theme_id);
-                        if (st.reference_url) setReferenceUrl(st.reference_url);
-                        setRefAnalysis(null);
-                      }}
-                      className="text-[11px] px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-[#F5A623]/20 hover:text-[#F5A623] border border-slate-700/80 text-slate-300 transition"
-                    >
-                      Gợi ý: {st.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                2. Prompt / Ý tưởng &amp; số liệu của bạn
+              </label>
               <textarea
                 rows={4}
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="Nhập chủ đề, ý chính, con số hoặc góc nhìn bạn muốn làm video... Ví dụ: Phân tích vì sao giá chung cư tăng mạnh trong khi lương người trẻ không theo kịp, rút ra 3 bài học giữ tiền..."
+                placeholder="Nhập chủ đề, ý chính, con số hoặc góc nhìn bạn muốn làm video... AI tự chọn hình ảnh B-roll và phối màu phù hợp theo chủ đề."
                 className="w-full rounded-xl bg-[#0B1018] border border-slate-700/80 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-[#F5A623] focus:outline-none leading-relaxed"
               />
             </div>
@@ -1199,27 +1223,32 @@ export default function UniversalVideoStudioPage() {
                 </div>
               </div>
 
-              {/* Color Theme */}
+              {/* Frame Rate / Smoothness (30 / 60 / 120 FPS) */}
               <div className="lg:col-span-3">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
-                  Tông màu video
+                <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                  <Gauge className="w-3.5 h-3.5 text-emerald-400" />
+                  Độ mượt khung hình
                 </label>
                 <div className="flex flex-col gap-1.5">
-                  {themes.map((t) => {
-                    const selected = themeId === t.id;
+                  {fpsOptions.map((opt) => {
+                    const selected = fps === opt.value;
                     return (
                       <button
-                        key={t.id}
+                        key={opt.value}
                         type="button"
-                        onClick={() => setThemeId(t.id)}
-                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                        onClick={() => setFps(opt.value)}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                           selected
-                            ? "border-slate-400 bg-slate-800 text-white"
+                            ? "border-emerald-400 bg-emerald-500/12 text-white"
                             : "border-slate-800 bg-[#0B1018] text-slate-400 hover:text-white"
                         }`}
                       >
-                        <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: t.hex }} />
-                        <span className="truncate">{t.label}</span>
+                        <span>{opt.label}</span>
+                        {opt.value >= 60 && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                            {opt.value === 120 ? "MAX" : "HD"}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1227,28 +1256,19 @@ export default function UniversalVideoStudioPage() {
               </div>
             </div>
 
-            {/* Optional Advanced Drawer (Collapsed by default for simplicity!) */}
+            {/* Optional Advanced Drawer (Minimal: Brand & Opening Map only) */}
             <details className="rounded-xl border border-slate-800/80 bg-[#0B1018]/70 px-4 py-2.5">
               <summary className="cursor-pointer flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-slate-200 select-none">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                Tùy chọn thêm (Tên kênh, Số tập, Địa điểm bản đồ mở đầu, FPS) — không cần chỉnh cũng chạy đẹp
+                Tùy chọn thêm (Tên kênh, Địa điểm bản đồ mở đầu) — không cần chỉnh cũng chạy đẹp
               </summary>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mt-3 pt-3 border-t border-slate-800/70">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-800/70">
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">Tên kênh (để trống = không gắn)</label>
                   <input
                     value={brandName}
                     onChange={(e) => setBrandName(e.target.value)}
                     placeholder="VD: Kênh của bạn"
-                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Số tập / Nhãn phụ</label>
-                  <input
-                    value={episodeCode}
-                    onChange={(e) => setEpisodeCode(e.target.value)}
-                    placeholder="VD: TẬP 01 (hoặc trống)"
                     className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
                   />
                 </div>
@@ -1266,26 +1286,6 @@ export default function UniversalVideoStudioPage() {
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Từ khóa B-roll (tiếng Anh)</label>
-                  <input
-                    value={brollQuery}
-                    onChange={(e) => setBrollQuery(e.target.value)}
-                    placeholder="AI tự chọn theo chủ đề"
-                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Độ mượt khung hình</label>
-                  <select
-                    value={fps}
-                    onChange={(e) => setFps(Number(e.target.value))}
-                    className="w-full rounded-lg bg-[#101826] border border-slate-700 px-2.5 py-2 text-xs text-white"
-                  >
-                    <option value={24}>24 FPS · Chuẩn TikTok HD (~2 phút)</option>
-                    <option value={30}>30 FPS · Mượt HD (~2,5 phút)</option>
-                  </select>
-                </div>
               </div>
             </details>
 
@@ -1295,10 +1295,10 @@ export default function UniversalVideoStudioPage() {
                 {activeStyle ? (
                   <span>
                     Đang áp dụng phong cách đã ghim:{" "}
-                    <strong className="text-[#F5A623]">{activeStyle.name}</strong> — đồng bộ giọng, màu, khung &amp; DNA kể chuyện.
+                    <strong className="text-[#F5A623]">{activeStyle.name}</strong> — đồng bộ giọng, khung, {fps} FPS &amp; DNA kể chuyện (AI tự phối màu &amp; chọn B-roll).
                   </span>
                 ) : (
-                  "AI sẽ tự viết 9 cảnh kèm đồ họa số liệu, tạo ảnh bìa 9:16 và chuẩn bị sẵn Caption TikTok."
+                  `AI tự phối màu, chọn B-roll theo chủ đề, viết 9 cảnh kèm ảnh bìa 9:16 và sẵn sàng xuất ${fps} FPS.`
                 )}
               </div>
               <button
@@ -1576,19 +1576,19 @@ export default function UniversalVideoStudioPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Tông màu</label>
+                    <label className="block text-[10px] text-slate-400 mb-1">Độ mượt (FPS)</label>
                     <select
-                      value={activeEp.theme_id || "amber_night"}
+                      value={fps}
                       onChange={(e) => {
-                        const updated = { ...activeEp, theme_id: e.target.value };
-                        setActiveEp(updated);
-                        handleRefreshThumb(updated);
+                        const nextFps = Number(e.target.value);
+                        setFps(nextFps);
+                        setActiveEp({ ...activeEp, fps: nextFps });
                       }}
-                      className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2 py-1.5 text-[11px] text-white"
+                      className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2 py-1.5 text-[11px] text-emerald-300 font-semibold"
                     >
-                      {themes.map((t) => (
-                        <option key={t.id} value={t.id}>{t.label.split("·")[0].trim()}</option>
-                      ))}
+                      <option value={30}>30 FPS</option>
+                      <option value={60}>60 FPS (Mượt)</option>
+                      <option value={120}>120 FPS (Siêu mượt)</option>
                     </select>
                   </div>
                 </div>
@@ -1706,71 +1706,215 @@ export default function UniversalVideoStudioPage() {
           </section>
         )}
 
-        {/* RECENT PROJECTS */}
+        {/* RECENT PROJECTS — SORTABLE & GROUPED BY STYLE */}
         {episodes.length > 0 && (
-          <section className="rounded-2xl border border-slate-800 bg-[#101826] p-4 sm:p-5">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-              <Clock className="w-3.5 h-3.5" />
-              Dự án gần đây ({episodes.length})
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {episodes.map((ep) => (
-                <div
-                  key={ep.id}
-                  onClick={() => openEpisode(ep.id)}
-                  className={`cursor-pointer rounded-xl border p-3 flex items-center gap-3 transition ${
-                    activeEp?.id === ep.id
-                      ? "border-[#F5A623] bg-[#F5A623]/10"
-                      : "border-slate-800 bg-[#0B1018] hover:border-slate-700"
+          <section className="rounded-2xl border border-slate-800 bg-[#101826] p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+                <FolderKanban className="w-4 h-4 text-[#F5A623]" />
+                Dự án gần đây ({filteredEpisodes.length}/{episodes.length})
+              </div>
+              <div className="inline-flex rounded-xl border border-slate-800 bg-[#0B1018] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setProjectGroupByStyle(true)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold transition ${
+                    projectGroupByStyle ? "bg-[#F5A623] text-[#0B1018]" : "text-slate-400 hover:text-white"
                   }`}
                 >
-                  {ep.thumb_url ? (
-                    <img
-                      src={`${API_BASE_URL}${ep.thumb_url}`}
-                      alt=""
-                      className="w-11 h-16 rounded-lg object-cover border border-slate-700 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-11 h-16 rounded-lg bg-slate-800 shrink-0" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-white truncate">{ep.title}</div>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-400">
-                      {ep.style_profile_name && (
-                        <>
-                          <span className="text-[#F5A623] truncate max-w-[110px]">{ep.style_profile_name}</span>
-                          <span>·</span>
-                        </>
-                      )}
-                      <span>{ep.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"}</span>
-                      <span>·</span>
-                      <span
-                        className={
-                          ep.status === "COMPLETED"
-                            ? "text-emerald-400 font-semibold"
-                            : ep.status === "RENDERING"
-                            ? "text-[#F5A623] font-semibold"
-                            : "text-slate-400"
-                        }
-                      >
-                        {ep.status === "COMPLETED" ? "Đã có MP4" : ep.status === "RENDERING" ? `${ep.progress}%` : "Bản nháp"}
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteEpisode(ep.id);
-                    }}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10"
-                    title="Xóa"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                  Nhóm theo phong cách
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProjectGroupByStyle(false)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold transition ${
+                    !projectGroupByStyle ? "bg-cyan-400 text-[#0B1018]" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  <Clock className="w-3 h-3" />
+                  Mới nhất
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Style Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setProjectStyleFilter("ALL")}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
+                  projectStyleFilter === "ALL"
+                    ? "border-[#F5A623] bg-[#F5A623]/15 text-[#F5A623]"
+                    : "border-slate-800 bg-[#0B1018] text-slate-400 hover:text-white"
+                }`}
+              >
+                Tất cả ({episodes.length})
+              </button>
+              {styleFilterOptions.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setProjectStyleFilter(opt.key)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
+                    projectStyleFilter === opt.key
+                      ? "border-cyan-400 bg-cyan-500/15 text-cyan-200"
+                      : "border-slate-800 bg-[#0B1018] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {opt.key !== "__NONE__" && <Pin className="w-3 h-3 text-[#F5A623]" />}
+                  <span className="max-w-[160px] truncate">{opt.label}</span>
+                  <span className="text-[10px] opacity-75">({opt.count})</span>
+                </button>
               ))}
             </div>
+
+            {projectGroupByStyle ? (
+              <div className="space-y-4">
+                {groupedEpisodes.map((grp) => {
+                  const matchedStyle = grp.styleId ? savedStyles.find((s) => s.id === grp.styleId) : null;
+                  return (
+                    <div key={grp.key} className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-800/80">
+                        <div className="flex items-center gap-2">
+                          <Pin className={`w-3.5 h-3.5 ${grp.key !== "__NONE__" ? "text-[#F5A623]" : "text-slate-500"}`} />
+                          <span className="text-xs font-bold text-white">{grp.label}</span>
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                            {grp.items.length} video
+                          </span>
+                        </div>
+                        {matchedStyle && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              applyStyleToForm(matchedStyle);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
+                            className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200"
+                          >
+                            + Tạo video mới theo phong cách này
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {grp.items.map((ep) => (
+                          <div
+                            key={ep.id}
+                            onClick={() => openEpisode(ep.id)}
+                            className={`cursor-pointer rounded-xl border p-3 flex items-center gap-3 transition ${
+                              activeEp?.id === ep.id
+                                ? "border-[#F5A623] bg-[#F5A623]/10"
+                                : "border-slate-800 bg-[#0B1018] hover:border-slate-700"
+                            }`}
+                          >
+                            {ep.thumb_url ? (
+                              <img
+                                src={`${API_BASE_URL}${ep.thumb_url}`}
+                                alt=""
+                                className="w-11 h-16 rounded-lg object-cover border border-slate-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-11 h-16 rounded-lg bg-slate-800 shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-bold text-white truncate">{ep.title}</div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-400">
+                                <span>{ep.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"}</span>
+                                <span>·</span>
+                                <span className="text-emerald-300">{ep.fps || 60} FPS</span>
+                                <span>·</span>
+                                <span
+                                  className={
+                                    ep.status === "COMPLETED"
+                                      ? "text-emerald-400 font-semibold"
+                                      : ep.status === "RENDERING"
+                                      ? "text-[#F5A623] font-semibold"
+                                      : "text-slate-400"
+                                  }
+                                >
+                                  {ep.status === "COMPLETED" ? "Đã có MP4" : ep.status === "RENDERING" ? `${ep.progress}%` : "Bản nháp"}
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteEpisode(ep.id);
+                              }}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10"
+                              title="Xóa"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {filteredEpisodes.map((ep) => (
+                  <div
+                    key={ep.id}
+                    onClick={() => openEpisode(ep.id)}
+                    className={`cursor-pointer rounded-xl border p-3 flex items-center gap-3 transition ${
+                      activeEp?.id === ep.id
+                        ? "border-[#F5A623] bg-[#F5A623]/10"
+                        : "border-slate-800 bg-[#0B1018] hover:border-slate-700"
+                    }`}
+                  >
+                    {ep.thumb_url ? (
+                      <img
+                        src={`${API_BASE_URL}${ep.thumb_url}`}
+                        alt=""
+                        className="w-11 h-16 rounded-lg object-cover border border-slate-700 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-16 rounded-lg bg-slate-800 shrink-0" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-white truncate">{ep.title}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-400">
+                        {epStyleLabel(ep) && epStyleGroupKey(ep) !== "__NONE__" && (
+                          <>
+                            <span className="text-[#F5A623] truncate max-w-[110px]">{epStyleLabel(ep)}</span>
+                            <span>·</span>
+                          </>
+                        )}
+                        <span>{ep.voice_key === "north_female" ? "Nữ Bắc" : "Nam Bắc"}</span>
+                        <span>·</span>
+                        <span className="text-emerald-300">{ep.fps || 60} FPS</span>
+                        <span>·</span>
+                        <span
+                          className={
+                            ep.status === "COMPLETED"
+                              ? "text-emerald-400 font-semibold"
+                              : ep.status === "RENDERING"
+                              ? "text-[#F5A623] font-semibold"
+                              : "text-slate-400"
+                          }
+                        >
+                          {ep.status === "COMPLETED" ? "Đã có MP4" : ep.status === "RENDERING" ? `${ep.progress}%` : "Bản nháp"}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteEpisode(ep.id);
+                      }}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10"
+                      title="Xóa"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
       </main>

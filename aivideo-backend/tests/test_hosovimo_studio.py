@@ -208,7 +208,8 @@ def test_saved_style_profiles_refine_and_prompt_sync(tmp_path):
         captured["prompt"] = prompt
         return {
             "title": "Test đồng bộ style",
-            "broll_query": "",
+            "broll_query": "gold bullion finance modern",
+            "palette": {"bg_dark": "#0A1220", "accent": "#FFD166", "accent2": "#38BDF8"},
             "tiktok_caption": "Caption #test",
             "pinned_comment": "Phe 1 hay Phe 2?",
             "cover": {"line1": "A", "line2": "B", "red_bar": "C?", "bottom_ticker": "D", "props": ["gpu"]},
@@ -232,4 +233,13 @@ def test_saved_style_profiles_refine_and_prompt_sync(tmp_path):
     assert "Tình Báo Thị Trường" in captured["prompt"]
     assert ep["style_profile_id"] == "st_demo1234"
     assert ep["style_profile_name"] == "Tình Báo Thị Trường"
-    assert ep["broll_query"] == "stock market radar neon"
+    assert ep["episode_code"] == ""
+    assert ep["broll_query"] == "gold bullion finance modern"
+
+    # 4. Verify dynamic AI palette contrast guard
+    from app.services.hosovimo_engine import _get_theme
+    th = _get_theme(ep)
+    assert th["accent"] == (255, 209, 102) and th["bg_dark"] == (10, 18, 32)
+    # Unsafe bright bg must be rejected by contrast guard
+    th_safe = _get_theme({"palette": {"bg_dark": "#FFFFFF", "accent": "#111111"}})
+    assert th_safe["bg_dark"] == (11, 16, 24) and th_safe["accent"] == (245, 166, 35)

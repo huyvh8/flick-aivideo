@@ -152,9 +152,37 @@ FRAME_STYLE_CATALOG: List[Dict[str, str]] = [
 ]
 
 
+def _parse_hex_rgb(val: Any) -> Optional[Tuple[int, int, int]]:
+    s = str(val or "").strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    except ValueError:
+        return None
+
+
+def _rgb_luma(rgb: Tuple[int, int, int]) -> float:
+    return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+
+
 def _get_theme(episode: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    tid = (episode or {}).get("theme_id") or "amber_night"
-    return THEME_CATALOG.get(tid, THEME_CATALOG["amber_night"])
+    ep = episode or {}
+    tid = ep.get("theme_id") or "amber_night"
+    base = dict(THEME_CATALOG.get(tid, THEME_CATALOG["amber_night"]))
+    pal = ep.get("palette")
+    if isinstance(pal, dict):
+        bg = _parse_hex_rgb(pal.get("bg_dark"))
+        acc = _parse_hex_rgb(pal.get("accent"))
+        acc2 = _parse_hex_rgb(pal.get("accent2"))
+        if bg and _rgb_luma(bg) <= 48:
+            base["bg_dark"] = bg
+            base["grid"] = (min(255, bg[0] + 14), min(255, bg[1] + 18), min(255, bg[2] + 24))
+        if acc and _rgb_luma(acc) >= 110:
+            base["accent"] = acc
+        if acc2 and _rgb_luma(acc2) >= 110:
+            base["accent2"] = acc2
+    return base
 STORAGE_ROOT = Path("/tmp/aivideo_storage")
 
 LOCATION_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -1550,12 +1578,19 @@ def _pick_fast_workdir(ep_id: str) -> Path:
 
 def render_hosovimo_episode(
     episode: Dict[str, Any],
-    fps: int = 24,
+    fps: int = 60,
     on_progress: Optional[Callable[[int, str], None]] = None,
 ) -> Tuple[str, str]:
     """Full end-to-end AI Video Studio episode renderer -> (video_url, thumb_url)."""
     t_render0 = time.monotonic()
     ep_id = episode["id"]
+    out_fps = min(120, max(24, int(fps or episode.get("fps") or 60)))
+    if out_fps >= 120:
+        grid_fps, broll_fps, maxrate, bufsize = 24, 15, "4800k", "9600k"
+    elif out_fps >= 60:
+        grid_fps, broll_fps, maxrate, bufsize = 16, 12, "3400k", "6800k"
+    else:
+        grid_fps, broll_fps, maxrate, bufsize = 12, 10, "2600k", "5200k"
     work_dir = _pick_fast_workdir(ep_id)
     STORAGE_ROOT.mkdir(parents=True, exist_ok=True)
     out_mp4 = STORAGE_ROOT / f"hsvm_{ep_id}.mp4"
@@ -1576,9 +1611,8 @@ def render_hosovimo_episode(
         sat_jpg = fetch_esri_satellite(loc_cfg["lat"], loc_cfg["lon"], work_dir / "sat.jpg", cache_key=None if has_custom_loc else loc_key)
         sat_img: Optional[Image.Image] = Image.open(sat_jpg).convert("RGB")
 
-        prog(12, "Tải & tách khung B-roll HD Pixabay...")
-        broll_fps = 6
-        broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=broll_fps, max_sec=4.5)
+        prog(12, f"Tải & tách khung B-roll HD Pixabay ({broll_fps} FPS)...")
+        broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=broll_fps, max_sec=5.5)
 
         voice_key = episode.get("voice_key") or "north_male"
         v_catalog = get_voice_catalog()
@@ -1615,9 +1649,8 @@ def render_hosovimo_episode(
         _mix_master_audio(full_audio, sfx_events, total_dur, master_wav, work_dir)
         del full_audio
 
-        out_fps = min(30, max(24, int(fps or 24)))
         out_w, out_h = 720, 1280
-        prog(48, f"Dựng khung hình động HD 720×1280 ({out_fps} FPS)...")
+        prog(48, f"Dựng khung hình mượt HD 720×1280 ({grid_fps}Hz → {out_fps} FPS)...")
         fonts = _load_fonts()
         theme = _get_theme(episode)
         frame_style = episode.get("frame_style") or "tiktok_frame"
@@ -1641,10 +1674,9 @@ def render_hosovimo_episode(
                     return ci, -1
             return -1, -1
 
-        grid_fps = 6  # 6Hz motion keyframes expanded cleanly to CFR 24/30fps MP4 via FFmpeg concat
         step_dt = 1.0 / grid_fps
         total_steps = max(1, int(round(total_dur * grid_fps)))
-        trans_dur = 0.20
+        trans_dur = 0.24
         last_pct = 48
         last_key: Optional[Tuple[Any, ...]] = None
         settled_scene: Dict[str, Any] = {"idx": -1, "img": None}
@@ -1671,14 +1703,14 @@ def render_hosovimo_episode(
 
             tpl = sc.get("template") or "dossier_card"
             sub_st = _active_sub_state(gt)
-            settle_t = 999.0 if tpl == "satellite_broll" else (3.6 if tpl == "balance_scale" else 3.0)
+            settle_t = 999.0 if tpl == "satellite_broll" else (3.0 if tpl == "balance_scale" else 2.6)
             is_dynamic = (s_idx > 0 and lt < trans_dur) or lt < settle_t
             if is_dynamic:
                 frame_key: Tuple[Any, ...] = (s_idx, fi, sub_st)
             else:
-                # Settled hold tail: smooth 2-word karaoke step + 1.5s progress bar tick
-                hold_sub = (sub_st[0], sub_st[1] // 2 if sub_st[1] >= 0 else -1)
-                frame_key = (s_idx, "hold", hold_sub, int(gt // 1.5))
+                # Settled hold tail: crisp word highlight + 1.0s progress bar tick
+                hold_sub = sub_st if out_fps >= 60 else (sub_st[0], sub_st[1] // 2 if sub_st[1] >= 0 else -1)
+                frame_key = (s_idx, "hold", hold_sub, int(gt))
 
             if last_key is not None and frame_key == last_key and concat_entries:
                 concat_entries[-1][1] += step_dt
@@ -1738,8 +1770,8 @@ def render_hosovimo_episode(
             "-f", "concat", "-safe", "0", "-i", str(concat_txt),
             "-i", str(master_wav),
             "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "24", "-r", str(out_fps),
-            "-maxrate", "2400k", "-bufsize", "4800k",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "23", "-r", str(out_fps),
+            "-maxrate", maxrate, "-bufsize", bufsize,
             "-x264-params", "rc-lookahead=0:ref=1:bframes=0:scenecut=0:subme=0:me=dia:aq-mode=0:trellis=0:threads=2",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "128k", "-ar", str(SR),
@@ -1759,12 +1791,13 @@ def render_hosovimo_episode(
 
     elapsed_s = round(time.monotonic() - t_render0, 1)
     episode["render_seconds"] = elapsed_s
+    episode["fps"] = out_fps
     logger.info(
-        "[HSVM] Finished ep=%s frames=%d tts=%s elapsed=%.1fs size=%dB",
-        ep_id, frame_count, episode.get("tts_provider"), elapsed_s, out_mp4.stat().st_size,
+        "[HSVM] Finished ep=%s frames=%d fps=%d tts=%s elapsed=%.1fs size=%dB",
+        ep_id, frame_count, out_fps, episode.get("tts_provider"), elapsed_s, out_mp4.stat().st_size,
     )
     ts = int(time.time())
-    prog(100, f"Hoàn tất xuất video MP4 ({elapsed_s}s)!")
+    prog(100, f"Hoàn tất xuất video MP4 {out_fps} FPS ({elapsed_s}s)!")
     return (
         settings.asset_url(f"/api/v1/assets/videos/{out_mp4.name}?v={ts}"),
         settings.asset_url(f"/api/v1/assets/images/{out_thumb.name}?v={ts}"),
@@ -2069,7 +2102,12 @@ QUY TẮC BẮT BUỘC:
 SCHEMA JSON CHÍNH XÁC:
 {{
   "title": "Tiêu đề ngắn gọn sắc bén của video",
-  "broll_query": "3-5 English keywords for Pixabay 1080p B-roll matching topic",
+  "broll_query": "3-5 English keywords for Pixabay B-roll matching this exact topic",
+  "palette": {{
+    "bg_dark": "#0B1018 (màu nền tối sâu sang trọng phù hợp chủ đề)",
+    "accent": "#F5A623 (màu nhấn sáng nổi bật phù hợp chủ đề & phong cách)",
+    "accent2": "#22D3EE (màu nhấn phụ hài hòa tương phản tốt)"
+  }},
   "tiktok_caption": "Caption TikTok ngắn cuốn + 5 hashtag phù hợp chủ đề",
   "pinned_comment": "Câu hỏi tranh luận 2 phe để ghim đầu bình luận",
   "cover": {{
@@ -2105,7 +2143,7 @@ SCHEMA JSON CHÍNH XÁC:
     if not isinstance(parsed.get("scenes"), list) or len(parsed["scenes"]) < 3:
         raise RuntimeError("Gemini trả về kịch bản không đủ số cảnh.")
     parsed["brand_name"] = brand_name.strip()
-    parsed["episode_code"] = episode_code.strip()
+    parsed["episode_code"] = ""
     parsed["location_preset"] = location_preset
     parsed["topic"] = topic
     parsed["reference_url"] = reference_url.strip() or (style_profile.get("source_url", "") if style_profile else "")
@@ -2113,8 +2151,6 @@ SCHEMA JSON CHÍNH XÁC:
     if style_profile:
         parsed["style_profile_id"] = style_profile.get("id", "")
         parsed["style_profile_name"] = style_profile.get("name", "")
-        if not parsed.get("broll_query") and style_profile.get("suggested_broll_query"):
-            parsed["broll_query"] = style_profile["suggested_broll_query"]
     parsed["voice_key"] = voice_key if voice_key in ("north_male", "north_female") else "north_male"
     parsed["theme_id"] = theme_id if theme_id in THEME_CATALOG else "amber_night"
     parsed["frame_style"] = frame_style if frame_style in ("tiktok_frame", "minimal_clean") else "tiktok_frame"

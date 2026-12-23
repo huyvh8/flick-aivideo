@@ -94,9 +94,10 @@ def _build_style_from_analysis(analysis: Dict[str, Any], name: Optional[str] = N
         "voice_key": voice_k,
         "theme_id": theme_k,
         "frame_style": "tiktok_frame",
+        "default_fps": 60,
         "brand_name": "",
         "location_preset": "hanoi_center",
-        "suggested_broll_query": (dna.get("suggested_broll_query") or "").strip(),
+        "suggested_broll_query": "",
         "created_at": now,
         "updated_at": now,
     }
@@ -115,7 +116,7 @@ def _upsert_style_from_analysis(analysis: Dict[str, Any], name: Optional[str] = 
             fresh["name"] = existing["name"]
         if existing.get("custom_instructions"):
             fresh["custom_instructions"] = existing["custom_instructions"]
-        for keep_k in ("brand_name", "frame_style", "location_preset"):
+        for keep_k in ("brand_name", "frame_style", "location_preset", "default_fps"):
             if existing.get(keep_k):
                 fresh[keep_k] = existing[keep_k]
         styles = [s for s in styles if s.get("id") != existing["id"]]
@@ -190,6 +191,7 @@ class StyleProfilePayload(BaseModel):
     voice_key: str = Field(default="north_male")
     theme_id: str = Field(default="amber_night")
     frame_style: str = Field(default="tiktok_frame")
+    default_fps: int = Field(default=60, ge=24, le=120)
     brand_name: str = Field(default="", max_length=40)
     location_preset: str = Field(default="hanoi_center")
     suggested_broll_query: str = Field(default="", max_length=120)
@@ -207,6 +209,7 @@ class StyleUpdatePayload(BaseModel):
     voice_key: Optional[str] = Field(default=None)
     theme_id: Optional[str] = Field(default=None)
     frame_style: Optional[str] = Field(default=None)
+    default_fps: Optional[int] = Field(default=None, ge=24, le=120)
     brand_name: Optional[str] = Field(default=None, max_length=40)
     location_preset: Optional[str] = Field(default=None)
     suggested_broll_query: Optional[str] = Field(default=None, max_length=120)
@@ -224,6 +227,7 @@ class GenerateScriptRequest(BaseModel):
     voice_key: Optional[str] = Field(default=None)
     theme_id: Optional[str] = Field(default=None)
     frame_style: Optional[str] = Field(default=None)
+    fps: Optional[int] = Field(default=None, ge=24, le=120)
     brand_name: str = Field(default="", max_length=40)
     episode_code: str = Field(default="", max_length=20)
     location_preset: Optional[str] = Field(default=None)
@@ -231,7 +235,7 @@ class GenerateScriptRequest(BaseModel):
 
 
 class RenderRequest(BaseModel):
-    fps: int = Field(default=24, ge=24, le=60)
+    fps: int = Field(default=60, ge=24, le=120)
     force: bool = Field(default=False)
 
 
@@ -313,9 +317,10 @@ async def create_style(req: StyleProfilePayload):
         "voice_key": voice_k,
         "theme_id": theme_k,
         "frame_style": frame_k,
+        "default_fps": int(req.default_fps or 60),
         "brand_name": req.brand_name.strip(),
         "location_preset": loc_k,
-        "suggested_broll_query": req.suggested_broll_query.strip(),
+        "suggested_broll_query": "",
         "created_at": now,
         "updated_at": now,
     }
@@ -385,16 +390,17 @@ async def list_episodes():
     for p in EPISODES_DIR.glob("*.json"):
         try:
             d = _normalize_stale_render(json.loads(p.read_text(encoding="utf-8")))
+            ref_st = d.get("reference_style") if isinstance(d.get("reference_style"), dict) else {}
+            st_name = (d.get("style_profile_name") or "").strip() or (ref_st.get("name") or ref_st.get("author") or "").strip()
             items.append({
                 "id": d.get("id"),
                 "title": d.get("title"),
-                "episode_code": d.get("episode_code", ""),
                 "brand_name": d.get("brand_name", ""),
                 "voice_key": d.get("voice_key", "north_male"),
-                "theme_id": d.get("theme_id", "amber_night"),
                 "frame_style": d.get("frame_style", "tiktok_frame"),
+                "fps": int(d.get("fps") or 60),
                 "style_profile_id": d.get("style_profile_id", ""),
-                "style_profile_name": d.get("style_profile_name", ""),
+                "style_profile_name": st_name,
                 "status": d.get("status", "DRAFT"),
                 "progress": d.get("progress", 0),
                 "step_message": d.get("step_message", ""),
@@ -414,13 +420,14 @@ async def create_script(req: GenerateScriptRequest):
     resolved_voice = req.voice_key or (style_prof.get("voice_key") if style_prof else None) or "north_male"
     resolved_theme = req.theme_id or (style_prof.get("theme_id") if style_prof else None) or "amber_night"
     resolved_frame = req.frame_style or (style_prof.get("frame_style") if style_prof else None) or "tiktok_frame"
+    resolved_fps = req.fps or (style_prof.get("default_fps") if style_prof else None) or 60
     resolved_brand = req.brand_name.strip() or (style_prof.get("brand_name", "") if style_prof else "")
     resolved_loc = req.location_preset or (style_prof.get("location_preset") if style_prof else None) or "hanoi_center"
     try:
         data = generate_hosovimo_script(
             topic=req.topic.strip(),
             brand_name=resolved_brand,
-            episode_code=req.episode_code.strip(),
+            episode_code="",
             location_preset=resolved_loc,
             reference_url=req.reference_url.strip(),
             reference_style=req.reference_style,
@@ -432,11 +439,7 @@ async def create_script(req: GenerateScriptRequest):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
-    if req.broll_query:
-        data["broll_query"] = req.broll_query.strip()
-    elif style_prof and style_prof.get("suggested_broll_query") and not data.get("broll_query"):
-        data["broll_query"] = style_prof["suggested_broll_query"]
-
+    data["fps"] = int(resolved_fps)
     ep_id = uuid.uuid4().hex[:10]
     ep = {
         "id": ep_id,
@@ -470,7 +473,7 @@ async def update_episode(ep_id: str, payload: Dict[str, Any]):
         "title", "brand_name", "episode_code", "location_preset",
         "custom_lat", "custom_lon", "broll_query", "tiktok_caption",
         "pinned_comment", "cover", "scenes", "voice_key", "theme_id",
-        "frame_style", "reference_url", "reference_style", "style_profile_id", "style_profile_name",
+        "frame_style", "fps", "palette", "reference_url", "reference_style", "style_profile_id", "style_profile_name",
     )
     for k in allowed:
         if k in payload:

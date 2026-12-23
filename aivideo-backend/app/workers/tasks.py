@@ -1239,7 +1239,7 @@ def render_final_video(self, project_id: str, render_job_id: str):
 
 
 @celery_app.task(bind=True, name="app.workers.tasks.render_hosovimo_episode_task")
-def render_hosovimo_episode_task(self, ep_id: str, fps: int = 30):
+def render_hosovimo_episode_task(self, ep_id: str, fps: int = 60):
     from app.api.v1.endpoints.hosovimo import _load_episode, _save_episode
     from app.services.hosovimo_engine import render_hosovimo_episode
 
@@ -1258,13 +1258,14 @@ def render_hosovimo_episode_task(self, ep_id: str, fps: int = 30):
         ep["status"] = "COMPLETED"
         ep["progress"] = 100
         secs = ep.get("render_seconds")
+        out_fps = ep.get("fps") or fps
         prov = (ep.get("tts_provider") or "").split(":")[0]
-        ep["step_message"] = f"Đã xuất xong MP4 ({secs}s · {prov})!" if secs else "Đã xuất xong MP4 + ảnh bìa!"
+        ep["step_message"] = f"Đã xuất xong MP4 {out_fps} FPS ({secs}s · {prov})!" if secs else f"Đã xuất xong MP4 {out_fps} FPS + ảnh bìa!"
         ep["video_url"] = video_url
         ep["thumb_url"] = thumb_url
         ep["error"] = None
         _save_episode(ep)
-        return {"id": ep_id, "status": "COMPLETED", "video_url": video_url, "thumb_url": thumb_url, "tts_provider": ep.get("tts_provider"), "render_seconds": secs}
+        return {"id": ep_id, "status": "COMPLETED", "video_url": video_url, "thumb_url": thumb_url, "tts_provider": ep.get("tts_provider"), "render_seconds": secs, "fps": out_fps}
     except Exception as exc:
         logger.error(f"[HSVM] Render failed for {ep_id}: {exc}", exc_info=True)
         ep["status"] = "FAILED"
