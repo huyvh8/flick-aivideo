@@ -2028,20 +2028,25 @@ _VI_SYNONYM_PHRASES: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _vi_keywords(text: str) -> set:
+def _vi_concepts(text: str) -> set:
     folded = _vi_fold(text)
     toks = folded.split()
-    kws = {t for t in toks if (len(t) >= 3 or any(c.isdigit() for c in t)) and t not in _VI_STOPWORDS}
+    concepts = set()
     if "ai" in toks:
-        kws.add("concept_ai")
+        concepts.add("concept_ai")
     if "chip" in toks or "nvidia" in toks or "euv" in toks:
-        kws.add("concept_chip_ai")
+        concepts.add("concept_chip_ai")
     if "luong" in toks:
-        kws.add("concept_thu_nhap")
+        concepts.add("concept_thu_nhap")
     for phrase, tag in _VI_SYNONYM_PHRASES:
         if phrase in folded:
-            kws.add(tag)
-    return kws
+            concepts.add(tag)
+    return concepts
+
+
+def _vi_keywords(text: str) -> set:
+    toks = _vi_fold(text).split()
+    return {t for t in toks if (len(t) >= 3 or t in ("ai", "my", "ev") or any(c.isdigit() for c in t)) and t not in _VI_STOPWORDS}
 
 
 def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence[str]) -> bool:
@@ -2051,7 +2056,8 @@ def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence
         return True
     c_kw_title = _vi_keywords(cand_title)
     c_kw_all = _vi_keywords(f"{cand_title} {cand_extra}")
-    c_concepts = {t for t in c_kw_title if t.startswith("concept_")}
+    c_concepts = _vi_concepts(cand_title)
+    c_concepts_all = _vi_concepts(f"{cand_title} {cand_extra}")
 
     for raw_ex in existing_texts:
         ex_norm = _vi_fold(str(raw_ex or ""))
@@ -2061,17 +2067,17 @@ def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence
             return True
         if difflib.SequenceMatcher(None, ct_norm, ex_norm[: max(len(ct_norm) + 30, 120)]).ratio() >= 0.62:
             return True
-        e_kw = _vi_keywords(ex_norm)
-        if not e_kw:
-            continue
-        e_concepts = {t for t in e_kw if t.startswith("concept_")}
+        e_concepts = _vi_concepts(ex_norm)
         # Block rephrased same-pillar ideas (e.g. "Thuê nhà" vs "Mua nhà nội đô", "AI & thu nhập" vs "Tự động hóa & bằng đại học")
         if c_concepts and e_concepts:
             shared_c = c_concepts & e_concepts
             if len(shared_c) >= 2 or (shared_c & {"concept_bds_nha", "concept_chip_ai", "concept_tri_hoan"}):
                 return True
-            if "concept_ai" in shared_c and ({"concept_thu_nhap", "concept_viec_lam"} & (c_kw_all | e_kw)):
+            if "concept_ai" in shared_c and ({"concept_thu_nhap", "concept_viec_lam"} & (c_concepts_all | e_concepts)):
                 return True
+        e_kw = _vi_keywords(ex_norm)
+        if not e_kw:
+            continue
         for c_kw in (c_kw_title, c_kw_all):
             if not c_kw:
                 continue
@@ -2081,7 +2087,7 @@ def is_duplicate_idea(cand_title: str, cand_extra: str, existing_texts: Sequence
             union = len(c_kw | e_kw)
             jacc = inter / float(max(1, union))
             overlap = inter / float(max(1, min(len(c_kw), len(e_kw))))
-            if jacc >= 0.34 or (min(len(c_kw), len(e_kw)) >= 3 and overlap >= 0.50):
+            if jacc >= 0.36 or (inter >= 3 and overlap >= 0.55):
                 return True
     return False
 
