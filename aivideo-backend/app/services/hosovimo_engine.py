@@ -11,6 +11,7 @@ import asyncio
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import gc
+import hashlib
 import json
 import logging
 import math
@@ -480,28 +481,34 @@ def fetch_esri_satellite(lat: float, lon: float, out_jpg: Path, z: int = 17, cac
     return out_jpg
 
 
-def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 8, max_sec: float = 5.5) -> List[Path]:
-    """Download lightweight Pixabay B-roll and extract 720x1280 JPEG frames into fast work_dir."""
+def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 6, max_sec: float = 4.5) -> List[Path]:
+    """Download lightweight Pixabay B-roll and extract 720x1280 JPEG frames (cached by query)."""
+    norm_q = (query or "city skyline aerial").strip().lower()
+    cache_dir = STORAGE_ROOT / "broll_cache" / f"{hashlib.sha1(norm_q.encode('utf-8')).hexdigest()[:10]}_{fps_out}"
+    cached = sorted(cache_dir.glob("broll_*.jpg")) if cache_dir.is_dir() else []
+    if len(cached) >= 12:
+        return cached
+
     pb_key = settings.PIXABAY_API_KEY
     mp4_path = work_dir / "broll_src.mp4"
-    ff_threads = os.getenv("FFMPEG_THREADS", "1")
+    ff_threads = os.getenv("FFMPEG_THREADS", "2")
     if pb_key and not mp4_path.exists():
-        for q in [query, "city skyline aerial buildings", "finance technology abstract"]:
+        for q in [query, "city skyline aerial buildings"]:
             if not q:
                 continue
             try:
-                url = f"https://pixabay.com/api/videos/?key={pb_key}&q={urllib.parse.quote(q)}&per_page=8"
+                url = f"https://pixabay.com/api/videos/?key={pb_key}&q={urllib.parse.quote(q)}&per_page=6"
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=10) as r:
+                with urllib.request.urlopen(req, timeout=8) as r:
                     hits = json.loads(r.read()).get("hits", [])
                 for hit in hits:
-                    if hit.get("duration", 0) >= 5:
+                    if hit.get("duration", 0) >= 4:
                         vids = hit.get("videos") or {}
                         # Prefer tiny/small for sub-10s download & decode on low-CPU VMs
                         v = vids.get("tiny") or vids.get("small") or vids.get("medium") or vids.get("large")
                         if v and v.get("url"):
                             req2 = urllib.request.Request(v["url"], headers={"User-Agent": "Mozilla/5.0"})
-                            with urllib.request.urlopen(req2, timeout=20) as r2, open(mp4_path, "wb") as wf:
+                            with urllib.request.urlopen(req2, timeout=14) as r2, open(mp4_path, "wb") as wf:
                                 shutil.copyfileobj(r2, wf, 65536)
                             break
                 if mp4_path.exists() and mp4_path.stat().st_size > 10_000:
@@ -525,6 +532,19 @@ def fetch_pixabay_broll_frames(query: str, work_dir: Path, fps_out: int = 8, max
             mp4_path.unlink(missing_ok=True)
         except Exception:
             pass
+        if len(frame_paths) >= 12:
+            try:
+                tmp_c = cache_dir.with_name(cache_dir.name + ".tmp")
+                shutil.rmtree(tmp_c, ignore_errors=True)
+                tmp_c.mkdir(parents=True, exist_ok=True)
+                for fp in frame_paths:
+                    shutil.copyfile(fp, tmp_c / fp.name)
+                if not cache_dir.exists():
+                    tmp_c.replace(cache_dir)
+                else:
+                    shutil.rmtree(tmp_c, ignore_errors=True)
+            except Exception:
+                pass
     return frame_paths
 
 
@@ -1557,8 +1577,8 @@ def render_hosovimo_episode(
         sat_img: Optional[Image.Image] = Image.open(sat_jpg).convert("RGB")
 
         prog(12, "Tải & tách khung B-roll HD Pixabay...")
-        broll_fps = 8
-        broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=broll_fps, max_sec=5.5)
+        broll_fps = 6
+        broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=broll_fps, max_sec=4.5)
 
         voice_key = episode.get("voice_key") or "north_male"
         v_catalog = get_voice_catalog()
@@ -1621,7 +1641,7 @@ def render_hosovimo_episode(
                     return ci, -1
             return -1, -1
 
-        grid_fps = 8  # 8Hz motion keyframes expanded cleanly to CFR 24/30fps MP4 via FFmpeg concat
+        grid_fps = 6  # 6Hz motion keyframes expanded cleanly to CFR 24/30fps MP4 via FFmpeg concat
         step_dt = 1.0 / grid_fps
         total_steps = max(1, int(round(total_dur * grid_fps)))
         trans_dur = 0.20
@@ -1651,13 +1671,14 @@ def render_hosovimo_episode(
 
             tpl = sc.get("template") or "dossier_card"
             sub_st = _active_sub_state(gt)
-            settle_t = 999.0 if tpl == "satellite_broll" else (3.8 if tpl == "balance_scale" else 3.2)
+            settle_t = 999.0 if tpl == "satellite_broll" else (3.6 if tpl == "balance_scale" else 3.0)
             is_dynamic = (s_idx > 0 and lt < trans_dur) or lt < settle_t
             if is_dynamic:
                 frame_key: Tuple[Any, ...] = (s_idx, fi, sub_st)
             else:
-                # Settled hold tail: redraw only when spoken word changes or every 1.0s
-                frame_key = (s_idx, "hold", sub_st, fi // grid_fps)
+                # Settled hold tail: smooth 2-word karaoke step + 1.5s progress bar tick
+                hold_sub = (sub_st[0], sub_st[1] // 2 if sub_st[1] >= 0 else -1)
+                frame_key = (s_idx, "hold", hold_sub, int(gt // 1.5))
 
             if last_key is not None and frame_key == last_key and concat_entries:
                 concat_entries[-1][1] += step_dt
@@ -1711,16 +1732,15 @@ def render_hosovimo_episode(
         concat_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         prog(85, f"Đóng gói MP4 chuẩn TikTok ({frame_count} khung → {out_fps} FPS)...")
-        ff_threads = os.getenv("FFMPEG_THREADS", "1")
         tmp_mp4 = STORAGE_ROOT / f"hsvm_{ep_id}.tmp.mp4"
         cmd = [
             "ffmpeg", "-y", "-v", "error",
             "-f", "concat", "-safe", "0", "-i", str(concat_txt),
             "-i", str(master_wav),
             "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-r", str(out_fps),
-            "-maxrate", "2800k", "-bufsize", "5600k",
-            "-x264-params", f"rc-lookahead=0:ref=1:bframes=0:scenecut=0:threads={ff_threads}",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "24", "-r", str(out_fps),
+            "-maxrate", "2400k", "-bufsize", "4800k",
+            "-x264-params", "rc-lookahead=0:ref=1:bframes=0:scenecut=0:subme=0:me=dia:aq-mode=0:trellis=0:threads=2",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "128k", "-ar", str(SR),
             "-shortest", str(tmp_mp4),
