@@ -22,6 +22,7 @@ from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.services.hosovimo_engine import (
     ASSETS_DIR,
+    EDIT_STYLE_CATALOG,
     FRAME_STYLE_CATALOG,
     LOCATION_PRESETS,
     PROP_CATALOG,
@@ -253,6 +254,7 @@ class GenerateScriptRequest(BaseModel):
     episode_code: str = Field(default="", max_length=20)
     location_preset: Optional[str] = Field(default=None)
     broll_query: Optional[str] = Field(default=None, max_length=120)
+    edit_style: Optional[str] = Field(default="auto", max_length=40)
 
 
 class RenderRequest(BaseModel):
@@ -278,6 +280,7 @@ def get_studio_meta():
         "voices": voices,
         "themes": themes,
         "frame_styles": FRAME_STYLE_CATALOG,
+        "edit_styles": EDIT_STYLE_CATALOG,
         "locations": [{"id": k, **v} for k, v in LOCATION_PRESETS.items()],
         "props": PROP_CATALOG,
         "templates": TEMPLATE_CATALOG,
@@ -534,6 +537,7 @@ def list_episodes():
                 "brand_name": d.get("brand_name", ""),
                 "voice_key": d.get("voice_key", "north_male"),
                 "frame_style": d.get("frame_style", "tiktok_frame"),
+                "edit_style": d.get("edit_style", "cinematic_broll"),
                 "fps": int(d.get("fps") or 60),
                 "style_profile_id": d.get("style_profile_id", ""),
                 "style_profile_name": st_name,
@@ -571,6 +575,7 @@ def create_script(req: GenerateScriptRequest):
             theme_id=resolved_theme,
             frame_style=resolved_frame,
             style_profile=style_prof,
+            edit_style=(req.edit_style or "auto"),
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -621,7 +626,7 @@ def update_episode(ep_id: str, payload: Dict[str, Any]):
         "title", "brand_name", "episode_code", "location_preset",
         "custom_lat", "custom_lon", "broll_query", "tiktok_caption",
         "pinned_comment", "cover", "scenes", "voice_key", "theme_id",
-        "frame_style", "fps", "palette", "reference_url", "reference_style", "style_profile_id", "style_profile_name",
+        "frame_style", "edit_style", "fps", "palette", "reference_url", "reference_style", "style_profile_id", "style_profile_name",
     )
     for k in allowed:
         if k in payload:

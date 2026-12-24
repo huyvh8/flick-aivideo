@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -150,9 +151,20 @@ THEME_CATALOG: Dict[str, Dict[str, Any]] = {
 }
 
 FRAME_STYLE_CATALOG: List[Dict[str, str]] = [
-    {"id": "tiktok_frame", "label": "Khung TikTok chuẩn", "desc": "Viền mảnh + thanh tiêu đề trên + phụ đề vùng an toàn"},
-    {"id": "minimal_clean", "label": "Tối giản (không viền)", "desc": "Bỏ khung viền & thanh trên, chỉ giữ tiến độ + phụ đề"},
+    {"id": "tiktok_frame", "label": "Khung TikTok chuẩn", "desc": "Viền mảnh + thanh tiêu đề trên · không phụ đề"},
+    {"id": "minimal_clean", "label": "Tối giản (không viền)", "desc": "Toàn khung sạch sẽ, chỉ giữ tiến độ · không phụ đề"},
 ]
+
+EDIT_STYLE_CATALOG: List[Dict[str, str]] = [
+    {"id": "auto", "label": "AI Tự Đạo Diễn (theo từng video)", "desc": "AI tự chọn phong cách dựng, chuyển cảnh & bố cục phù hợp nhất cho chủ đề"},
+    {"id": "cinematic_broll", "label": "Điện Ảnh B-roll · Toàn màn hình", "desc": "Cảnh quay & ảnh khớp lời đọc toàn khung, chuyển cảnh mượt, số liệu nổi tinh gọn"},
+    {"id": "editorial_magazine", "label": "Tạp Chí Sáng · Phóng sự Vox", "desc": "Nền kem sáng biên tập, chữ báo chí sắc nét, ảnh khung editorial sang trọng"},
+    {"id": "kinetic_bold", "label": "Đồ Họa Tương Phản · Nhịp cắt mạnh", "desc": "Typography lớn, khối màu tương phản cao, chia khung trực diện cuốn hút"},
+    {"id": "intel_dossier", "label": "Hồ Sơ Phân Tích · Dữ liệu sâu", "desc": "Nền tối chuyên sâu, biểu đồ & thẻ bằng chứng sắc bén"},
+    {"id": "clean_minimal", "label": "Tối Giản Hiện Đại · Tinh gọn", "desc": "Không gian thoáng, ảnh khớp cảnh kết hợp thẻ ý chính rõ ràng"},
+]
+
+VALID_EDIT_STYLES = {e["id"] for e in EDIT_STYLE_CATALOG if e["id"] != "auto"}
 
 
 def _parse_hex_rgb(val: Any) -> Optional[Tuple[int, int, int]]:
@@ -215,15 +227,20 @@ PROP_CATALOG: List[Dict[str, str]] = [
 ]
 
 TEMPLATE_CATALOG: List[Dict[str, str]] = [
-    {"id": "satellite_broll", "label": "01 · Vệ tinh thật → B-roll + 3 chỉ số"},
-    {"id": "dossier_card", "label": "02 · Thẻ hồ sơ giấy kem + Highlight + Đạo cụ"},
-    {"id": "bar_comparison", "label": "03 · Biểu đồ cột ngang đối chiếu + Thẻ số"},
-    {"id": "trend_crash_chart", "label": "04 · Biểu đồ đường Đỉnh → Đáy + Tỷ giá"},
-    {"id": "donut_metrics", "label": "05 · Vòng đồng hồ % + 3 thanh thu nhập"},
-    {"id": "balance_scale", "label": "06 · Cân vật lý vàng 2 đĩa + Dòng tiền bay"},
-    {"id": "two_cards", "label": "07 · Đạo cụ tâm điểm + 2 thẻ trụ cột song song"},
-    {"id": "stress_meter", "label": "08 · Thẻ kiểm chứng khoảng cách + 3 mũi nhọn"},
-    {"id": "crossroads_cta", "label": "09 · Ngã rẽ 2 phe tranh luận + CTA cuối"},
+    {"id": "cinematic_hero", "label": "Toàn màn hình B-roll/Ảnh + Tiêu đề & Con số"},
+    {"id": "split_visual", "label": "Chia đôi: Ảnh/B-roll khớp cảnh + Phân tích dưới"},
+    {"id": "stat_spotlight", "label": "Tâm điểm con số khổng lồ trên nền ảnh"},
+    {"id": "timeline_steps", "label": "Tiến trình 3 bước khớp nhịp lời đọc"},
+    {"id": "quote_punch", "label": "Câu chốt / Nghịch lý nổi bật trên nền điện ảnh"},
+    {"id": "satellite_broll", "label": "Vệ tinh thật sang B-roll (dùng khi nói địa danh)"},
+    {"id": "dossier_card", "label": "Thẻ hồ sơ dữ liệu + Ảnh khớp cảnh"},
+    {"id": "bar_comparison", "label": "Biểu đồ cột ngang đối chiếu + Ảnh khớp cảnh"},
+    {"id": "trend_crash_chart", "label": "Biểu đồ đường biến động + Ảnh khớp cảnh"},
+    {"id": "donut_metrics", "label": "Vòng tròn % + 3 thanh đối chiếu"},
+    {"id": "balance_scale", "label": "Cân đối chiếu 2 vế + Kết luận"},
+    {"id": "two_cards", "label": "2 thẻ trụ cột song song + Ảnh tâm điểm"},
+    {"id": "stress_meter", "label": "Thước đo khoảng cách + 3 mũi nhọn"},
+    {"id": "crossroads_cta", "label": "Tranh luận 2 phe + Kêu gọi bình luận"},
 ]
 
 STARTER_PROMPTS: List[Dict[str, Any]] = [
@@ -414,6 +431,309 @@ def make_tilted_tag(text: str, bg: Tuple[int, int, int], fg: Tuple[int, int, int
     d.rounded_rectangle((12, 12, 12 + bw, 12 + bh), radius=12, fill=bg + (248,), outline=(255, 255, 255, 210), width=3)
     d.text((12 + 23, 12 + 12), text, font=fnt, fill=fg + (255,))
     return card.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+
+
+def _resolve_edit_style(episode: Optional[Dict[str, Any]] = None) -> str:
+    ep = episode or {}
+    es = str(ep.get("edit_style") or "").strip().lower()
+    if es in VALID_EDIT_STYLES:
+        return es
+    return "cinematic_broll"
+
+
+def _is_light_edit_style(edit_style: str) -> bool:
+    return edit_style == "editorial_magazine"
+
+
+def build_edit_style_canvas(edit_style: str, theme: Optional[Dict[str, Any]] = None) -> Image.Image:
+    """Build a distinct visual backdrop tailored to each video's Edit Direction."""
+    th = theme or THEME_CATALOG["amber_night"]
+    acc = th["accent"]
+    acc2 = th["accent2"]
+
+    if edit_style == "editorial_magazine":
+        # Warm editorial paper canvas (Vox / Economist magazine feel)
+        paper = (245, 241, 233)
+        im = Image.new("RGB", (W, H), paper)
+        d = ImageDraw.Draw(im)
+        for y in range(180, H - 140, 140):
+            d.line([(56, y), (W - 56, y)], fill=(231, 224, 212), width=1)
+        # Subtle warm corner wash
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        dg = ImageDraw.Draw(glow)
+        dg.ellipse((-120, -120, 620, 620), fill=(acc[0], acc[1], acc[2], 20))
+        dg.ellipse((520, 1280, 1220, 1980), fill=(acc2[0], acc2[1], acc2[2], 16))
+        glow = glow.filter(ImageFilter.GaussianBlur(90))
+        im.paste(glow, (0, 0), glow)
+        return im
+
+    if edit_style == "cinematic_broll":
+        # Clean obsidian cinema backdrop (no radar grid)
+        im = Image.new("RGB", (W, H), (9, 12, 18))
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        dg = ImageDraw.Draw(glow)
+        dg.ellipse((140, 220, 940, 1020), fill=(acc[0], acc[1], acc[2], 16))
+        glow = glow.filter(ImageFilter.GaussianBlur(100))
+        im.paste(glow, (0, 0), glow)
+        return im
+
+    if edit_style == "kinetic_bold":
+        # High-contrast poster backdrop with diagonal geometric accent band
+        bg = (10, 13, 20)
+        im = Image.new("RGB", (W, H), bg)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        do = ImageDraw.Draw(ov)
+        do.polygon([(0, 1380), (W, 1140), (W, 1310), (0, 1550)], fill=(acc[0], acc[1], acc[2], 24))
+        do.polygon([(0, 260), (W, 80), (W, 140), (0, 320)], fill=(acc2[0], acc2[1], acc2[2], 18))
+        im.paste(ov, (0, 0), ov)
+        return im
+
+    if edit_style == "clean_minimal":
+        # Calm architectural charcoal, generous breathing room, zero grid clutter
+        im = Image.new("RGB", (W, H), (18, 22, 30))
+        d = ImageDraw.Draw(im)
+        d.line([(64, 196), (W - 64, 196)], fill=(42, 50, 66), width=2)
+        return im
+
+    return build_midnight_radar_canvas(th)
+
+
+def _apply_scene_transition(
+    prev_fr: Optional[Image.Image],
+    cur_fr: Image.Image,
+    trans_type: str,
+    tp: float,
+) -> Image.Image:
+    """Apply per-scene intentional transition between previous and current scene frames."""
+    p = ease_out_cubic(max(0.0, min(1.0, tp)))
+    t = (trans_type or "fade").strip().lower()
+    if t == "cut" or p >= 0.99:
+        return cur_fr
+    if t == "whip":
+        return apply_whip_blur(cur_fr, int(round((1.0 - p) * 20)), rgb_split=int((1.0 - p) * 5))
+    if t == "zoom_in":
+        zm = 1.0 + (1.0 - p) * 0.14
+        cw, ch = max(64, int(W / zm)), max(64, int(H / zm))
+        x0, y0 = (W - cw) // 2, (H - ch) // 2
+        zoomed = cur_fr.crop((x0, y0, x0 + cw, y0 + ch)).resize((W, H), Image.Resampling.BILINEAR)
+        return Image.blend(prev_fr, zoomed, p) if prev_fr is not None else zoomed
+    if t == "slide_up" and prev_fr is not None:
+        out = prev_fr.copy()
+        dy = int((1.0 - p) * H * 0.28)
+        blended = Image.blend(prev_fr, cur_fr, min(1.0, p * 1.15))
+        out.paste(blended, (0, dy))
+        return out
+    if t == "slide_left" and prev_fr is not None:
+        out = prev_fr.copy()
+        dx = int((1.0 - p) * W * 0.30)
+        blended = Image.blend(prev_fr, cur_fr, min(1.0, p * 1.15))
+        out.paste(blended, (dx, 0))
+        return out
+    # Default: smooth editorial cross-dissolve
+    if prev_fr is not None:
+        return Image.blend(prev_fr, cur_fr, p)
+    return cur_fr
+
+
+def _crop_cover_image(im: Image.Image, tw: int, th: int) -> Image.Image:
+    """Resize and center-crop any image to fill (tw, th) cleanly with zero distortion."""
+    iw, ih = im.size
+    if iw <= 0 or ih <= 0:
+        return Image.new("RGB", (tw, th), C_BG_DARK)
+    scale = max(tw / float(iw), th / float(ih))
+    nw, nh = max(tw, int(round(iw * scale))), max(th, int(round(ih * scale)))
+    resized = im.resize((nw, nh), Image.Resampling.BILINEAR)
+    x0 = max(0, (nw - tw) // 2)
+    y0 = max(0, (nh - th) // 2)
+    return resized.crop((x0, y0, x0 + tw, y0 + th))
+
+
+def _render_ken_burns(photo: Image.Image, lt: float, dur: float, tw: int, th: int, mode: int = 0) -> Image.Image:
+    """Smooth Ken Burns zoom & gentle pan so real scene photos feel alive across the entire scene."""
+    prog = max(0.0, min(1.0, lt / max(1.0, dur)))
+    pw, ph = photo.size
+    zoom = 1.0 + 0.09 * prog if (mode % 2 == 0) else 1.09 - 0.08 * prog
+    target_ar = tw / float(th)
+    src_ar = pw / float(max(1, ph))
+    if src_ar >= target_ar:
+        base_h = ph
+        base_w = int(round(base_h * target_ar))
+    else:
+        base_w = pw
+        base_h = int(round(base_w / target_ar))
+    cw = max(64, int(base_w / zoom))
+    ch = max(64, int(base_h / zoom))
+    max_x = max(0, pw - cw)
+    max_y = max(0, ph - ch)
+    pan_x = 0.5 + (0.18 * (prog - 0.5) if (mode % 3 == 0) else -0.18 * (prog - 0.5))
+    pan_y = 0.45 + 0.10 * (prog - 0.5)
+    x0 = int(max(0, min(max_x, max_x * pan_x)))
+    y0 = int(max(0, min(max_y, max_y * pan_y)))
+    return photo.crop((x0, y0, x0 + cw, y0 + ch)).resize((tw, th), Image.Resampling.BILINEAR)
+
+
+def _paste_rounded_media(
+    canvas: Image.Image,
+    media_im: Image.Image,
+    box: Tuple[int, int, int, int],
+    radius: int = 24,
+    border_col: Optional[Tuple[int, int, int]] = None,
+    border_w: int = 3,
+) -> None:
+    """Paste a photo/B-roll crop neatly inside a rounded editorial frame."""
+    x0, y0, x1, y1 = box
+    bw, bh = max(16, x1 - x0), max(16, y1 - y0)
+    cropped = _crop_cover_image(media_im, bw, bh)
+    mask = Image.new("L", (bw, bh), 0)
+    dm = ImageDraw.Draw(mask)
+    dm.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=radius, fill=255)
+    canvas.paste(cropped, (x0, y0), mask)
+    if border_col is not None and border_w > 0:
+        d = ImageDraw.Draw(canvas)
+        d.rounded_rectangle(box, radius=radius, outline=border_col, width=border_w)
+
+
+def fetch_pixabay_photo(
+    query: str,
+    fallback_query: str = "",
+    used_ids: Optional[set] = None,
+) -> Optional[Image.Image]:
+    """Fetch a unique high-res Pixabay photo matching a scene's exact visual_query (cached on disk)."""
+    pb_key = settings.PIXABAY_API_KEY
+    if not pb_key:
+        return None
+    cache_root = STORAGE_ROOT / "photo_cache"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    queries = []
+    for raw_q in (query, " ".join((query or "").split()[:2]), fallback_query):
+        q = re.sub(r"[^a-zA-Z0-9\s]+", " ", str(raw_q or "")).strip().lower()
+        if q and q not in queries:
+            queries.append(q)
+
+    for q in queries:
+        try:
+            url = (
+                f"https://pixabay.com/api/?key={pb_key}&q={urllib.parse.quote(q)}"
+                "&image_type=photo&safesearch=true&per_page=8"
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                hits = json.loads(r.read()).get("hits") or []
+            for hit in hits:
+                hid = f"img_{hit.get('id')}"
+                if used_ids is not None and hid in used_ids:
+                    continue
+                img_url = hit.get("largeImageURL") or hit.get("webformatURL")
+                if not img_url:
+                    continue
+                cpath = cache_root / f"{hid}.jpg"
+                if not cpath.exists() or cpath.stat().st_size < 4000:
+                    req2 = urllib.request.Request(img_url, headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req2, timeout=10) as r2:
+                        raw = r2.read()
+                    if len(raw) < 4000:
+                        continue
+                    tmp = cpath.with_suffix(".tmp.jpg")
+                    tmp.write_bytes(raw)
+                    tmp.replace(cpath)
+                if used_ids is not None:
+                    used_ids.add(hid)
+                with Image.open(cpath) as im:
+                    out = im.convert("RGB")
+                out.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+                return out
+        except Exception as exc:
+            logger.warning("Pixabay photo warn (%s): %s", q, exc)
+    return None
+
+
+def fetch_scene_visual_media(
+    scenes: List[Dict[str, Any]],
+    fallback_query: str,
+    work_dir: Path,
+    broll_fps: int = 12,
+) -> List[Dict[str, Any]]:
+    """Fetch unique, narration-matched HD B-roll clips & photos for EVERY scene in parallel."""
+    used_ids: set = set()
+    used_lock = threading.Lock()
+    results: List[Dict[str, Any]] = [{"kind": "none", "photo": None, "frames": []} for _ in scenes]
+    pb_key = settings.PIXABAY_API_KEY
+    if not pb_key:
+        return results
+
+    # Cap concurrent moving B-roll downloads to <= 4 scenes to keep total render well under 3 minutes
+    video_slots = 0
+    scene_plans: List[Tuple[int, str, str]] = []
+    for idx, sc in enumerate(scenes):
+        vq = str(sc.get("visual_query") or "").strip() or fallback_query or "modern city business"
+        vtype = str(sc.get("visual_type") or "").strip().lower()
+        tpl = str(sc.get("template") or "")
+        wants_video = vtype == "video" or tpl in ("cinematic_hero", "satellite_broll")
+        if wants_video and video_slots < 4:
+            video_slots += 1
+            scene_plans.append((idx, vq, "video"))
+        else:
+            scene_plans.append((idx, vq, "photo"))
+
+    def _fetch_one(plan: Tuple[int, str, str]) -> Tuple[int, Dict[str, Any]]:
+        idx, vq, mode = plan
+        if mode == "video":
+            sc_dir = work_dir / f"sc_broll_{idx}"
+            sc_dir.mkdir(parents=True, exist_ok=True)
+            frames = fetch_pixabay_broll_frames(vq, sc_dir, fps_out=broll_fps, max_sec=5.0)
+            if len(frames) >= 10:
+                return idx, {"kind": "video", "frames": frames, "photo": None}
+        # Photo fetch (with unique media ID lock across scenes)
+        local_used = set()
+        with used_lock:
+            local_used = set(used_ids)
+        photo = fetch_pixabay_photo(vq, fallback_query=fallback_query, used_ids=local_used)
+        if photo is not None:
+            with used_lock:
+                used_ids.update(local_used)
+            return idx, {"kind": "photo", "photo": photo, "frames": []}
+        return idx, {"kind": "none", "photo": None, "frames": []}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for idx, media in pool.map(_fetch_one, scene_plans):
+            results[idx] = media
+    return results
+
+
+def _get_scene_visual_image(
+    scene_media: Optional[Dict[str, Any]],
+    lt: float,
+    scene_dur: float,
+    tw: int,
+    th: int,
+    broll_fps: int = 12,
+    broll_cache: Optional[Dict[str, Any]] = None,
+    mode_seed: int = 0,
+) -> Optional[Image.Image]:
+    """Return the live matched B-roll frame or smooth Ken Burns photo for this scene at local time lt."""
+    if not scene_media:
+        return None
+    kind = scene_media.get("kind")
+    if kind == "video":
+        frames = scene_media.get("frames") or []
+        if frames:
+            b_idx = int(max(0.0, lt) * broll_fps) % len(frames)
+            item = frames[b_idx]
+            ckey = f"sc_{mode_seed}_{b_idx}"
+            if isinstance(item, Path):
+                if broll_cache is not None and broll_cache.get("key") == ckey and broll_cache.get("img") is not None:
+                    img = broll_cache["img"]
+                else:
+                    with Image.open(item) as bim:
+                        img = bim.convert("RGB")
+                    if broll_cache is not None:
+                        broll_cache["key"] = ckey
+                        broll_cache["img"] = img
+                return _crop_cover_image(img, tw, th)
+            return _crop_cover_image(item, tw, th)
+    if kind == "photo" and scene_media.get("photo") is not None:
+        return _render_ken_burns(scene_media["photo"], lt, scene_dur, tw, th, mode=mode_seed)
+    return None
 
 
 def build_midnight_radar_canvas(theme: Optional[Dict[str, Any]] = None) -> Image.Image:
@@ -809,27 +1129,30 @@ def _align_episode_words_and_scenes(
             cum += wt
             exp_cuts.append(total_vo_dur * (cum / tot_w))
 
-        # 20ms RMS energy envelope to locate natural breath/sentence pauses
+        # 20ms RMS energy envelope smoothed over 100ms to locate true sentence pauses
         hop = max(1, int(SR * 0.02))
         n_env = max(1, len(vo_mono) // hop)
         trimmed = vo_mono[: n_env * hop].reshape(n_env, hop)
         rms = np.sqrt(np.mean(trimmed * trimmed, axis=1) + 1e-10)
+        if len(rms) >= 5:
+            kernel = np.ones(5, dtype=np.float32) / 5.0
+            rms = np.convolve(rms, kernel, mode="same")
         med_rms = float(np.median(rms)) if len(rms) else 0.05
 
         boundaries = [0.0]
-        min_seg = min(1.2, total_vo_dur / max(2, n_sc * 2))
+        min_seg = min(1.5, total_vo_dur / max(2, n_sc * 2))
         for idx, t_exp in enumerate(exp_cuts):
-            lo = max(boundaries[-1] + min_seg, t_exp - 0.85)
-            hi = min(total_vo_dur - (n_sc - 1 - idx) * min_seg, t_exp + 0.85)
+            lo = max(boundaries[-1] + min_seg, t_exp - 1.35)
+            hi = min(total_vo_dur - (n_sc - 1 - idx) * min_seg, t_exp + 1.35)
             if hi <= lo or len(rms) < 4:
                 boundaries.append(round(max(boundaries[-1] + 0.1, min(total_vo_dur - 0.1, t_exp)), 3))
                 continue
             i0 = max(0, int(lo / 0.02))
             i1 = min(len(rms) - 1, int(hi / 0.02))
             sl = rms[i0 : i1 + 1]
-            # Prefer deep silence close to expected cut time
+            # Prefer deep silence valleys close to expected sentence boundary
             rel_t = (np.arange(len(sl)) + i0) * 0.02
-            score = sl + np.abs(rel_t - t_exp) * (med_rms * 0.18)
+            score = sl + np.abs(rel_t - t_exp) * (med_rms * 0.14)
             best_i = i0 + int(np.argmin(score))
             t_snap = float(best_i * 0.02)
             boundaries.append(round(max(lo, min(hi, t_snap)), 3))
@@ -856,6 +1179,72 @@ def _align_episode_words_and_scenes(
             all_words.append({"text": tok, "start": round(t_cur, 3), "end": round(t_cur + dt, 3)})
             t_cur += dt
     return all_words, scene_windows
+
+
+def _compute_scene_beat_times(
+    sc: Dict[str, Any],
+    scene_dur: float,
+    scene_words: List[Dict[str, Any]],
+    scene_start: float,
+) -> Dict[str, Any]:
+    """Map each on-screen item, hero_stat, and callout to the exact local timestamp when spoken."""
+    dur = max(2.0, float(scene_dur))
+    items = sc.get("items") or []
+    folded_words: List[Tuple[str, float]] = []
+    for w in scene_words:
+        fw = _vi_fold(str(w.get("text") or ""))
+        if fw:
+            folded_words.append((fw, max(0.0, float(w.get("start", scene_start)) - scene_start)))
+
+    def _find_spoken_t(phrases: Sequence[str], fallback_t: float) -> float:
+        if not folded_words:
+            return fallback_t
+        # 1. Exact multi-word cue phrase match in narration
+        joined = " ".join(tok for tok, _ in folded_words)
+        for ph in phrases:
+            fp = _vi_fold(ph)
+            if len(fp) < 2:
+                continue
+            toks = [t for t in fp.split() if len(t) >= 2 or any(c.isdigit() for c in t)]
+            if not toks:
+                continue
+            # Prefer matching numbers first (e.g. "1 2", "60", "40")
+            num_toks = [t for t in toks if any(c.isdigit() for c in t)]
+            search_toks = num_toks or toks[:3]
+            for idx, (wt, lt) in enumerate(folded_words):
+                if wt == search_toks[0] or (len(search_toks[0]) >= 3 and search_toks[0] in wt):
+                    if len(search_toks) == 1:
+                        return max(0.08, lt - 0.15)
+                    window = " ".join(t for t, _ in folded_words[idx : idx + 5])
+                    if all(st in window for st in search_toks[:2]):
+                        return max(0.08, lt - 0.15)
+        return fallback_t
+
+    n_it = max(1, len(items))
+    item_times: List[float] = []
+    prev_t = -0.5
+    for i, it in enumerate(items):
+        # Default evenly paced across 10%..72% of the scene duration
+        fb = dur * (0.10 + (0.62 * i / float(max(1, n_it))))
+        cues = [
+            str(it.get("cue") or ""),
+            str(it.get("value") or ""),
+            str(it.get("label") or ""),
+        ]
+        t_hit = _find_spoken_t(cues, fb)
+        t_hit = max(prev_t + 0.35, min(dur - 0.8, t_hit))
+        item_times.append(round(t_hit, 3))
+        prev_t = t_hit
+
+    hero_t = _find_spoken_t([str(sc.get("hero_cue") or ""), str(sc.get("hero_stat") or "")], min(0.45, dur * 0.12))
+    callout_t = _find_spoken_t([str(sc.get("callout") or "")], max(dur * 0.62, (item_times[-1] + 0.45) if item_times else dur * 0.55))
+    callout_t = min(dur - 0.65, max(0.6, callout_t))
+    return {
+        "items": item_times,
+        "hero": round(min(dur - 0.9, max(0.08, hero_t)), 3),
+        "callout": round(callout_t, 3),
+        "dur": dur,
+    }
 
 
 def _make_sfx(kind: str) -> np.ndarray:
@@ -1039,24 +1428,22 @@ def _load_fonts() -> Dict[str, ImageFont.FreeTypeFont]:
     }
 
 
-def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path) -> Path:
+def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path, hero_photo: Optional[Image.Image] = None) -> Path:
     fonts = _load_fonts()
     th = _get_theme(episode)
+    edit_style = _resolve_edit_style(episode)
+    is_light = _is_light_edit_style(edit_style)
     acc = th["accent"]
     acc2 = th["accent2"]
+    fg_main = C_INK if is_light else C_WHITE
+    fg_muted = (78, 86, 98) if is_light else (206, 218, 236)
+    card_bg = (255, 253, 248, 244) if is_light else (14, 21, 34, 244)
     frame_style = episode.get("frame_style") or "tiktok_frame"
-    bg = build_midnight_radar_canvas(th)
+    bg = build_edit_style_canvas(edit_style, th)
     d = ImageDraw.Draw(bg, "RGBA")
 
-    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    dg = ImageDraw.Draw(glow)
-    dg.ellipse((130, 620, 950, 1440), fill=(acc2[0], acc2[1], acc2[2], 34))
-    dg.ellipse((220, 740, 860, 1340), fill=(acc[0], acc[1], acc[2], 36))
-    glow = glow.filter(ImageFilter.GaussianBlur(70))
-    bg.paste(glow, (0, 0), glow)
-
     if frame_style == "tiktok_frame":
-        draw_rounded(d, (28, 72, W - 28, H - 110), 34, (0, 0, 0, 0), outline=(acc[0], acc[1], acc[2], 95), width=3)
+        draw_rounded(d, (28, 72, W - 28, H - 110), 34, (0, 0, 0, 0), outline=(acc[0], acc[1], acc[2], 120), width=3)
 
     cov = episode.get("cover") or {}
     brand = _sanitize_text(episode.get("brand_name") or "").upper()
@@ -1064,8 +1451,8 @@ def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path) -> Path:
     pill_txt = " · ".join(x for x in (brand, ep_tag) if x)
     if pill_txt:
         pw = int(min(740, max(360, d.textlength(pill_txt, font=fonts["k32"]) + 88)))
-        draw_rounded(d, (540 - pw // 2, 295, 540 + pw // 2, 362), 16, acc + (255,))
-        draw_c_text(d, 540, 309, pill_txt[:34], fonts["k32"], C_BG_DEEP)
+        draw_rounded(d, (540 - pw // 2, 235, 540 + pw // 2, 302), 16, acc + (255,))
+        draw_c_text(d, 540, 249, pill_txt[:34], fonts["k32"], C_BG_DEEP)
 
     line1 = _sanitize_text(cov.get("line1") or episode.get("title", "PHÂN TÍCH CHUYÊN SÂU")[:22]).upper()
     line2 = _sanitize_text(cov.get("line2") or "GÓC NHÌN & SỐ LIỆU THỰC").upper()
@@ -1075,26 +1462,30 @@ def render_cover_thumbnail(episode: Dict[str, Any], out_jpg: Path) -> Path:
     f1 = fonts["k64"] if d.textlength(line1, font=fonts["k64"]) <= 940 else fonts["k52"]
     f2 = fonts["k52"] if d.textlength(line2, font=fonts["k52"]) <= 940 else fonts["k40"]
     fr = fonts["k36"] if d.textlength(red_bar, font=fonts["k36"]) <= 820 else fonts["k30"]
-    draw_c_text(d, 540, 398 if pill_txt else 348, line1, f1, acc)
-    draw_c_text(d, 540, 482 if pill_txt else 434, line2, f2, C_WHITE)
+    top_y = 338 if pill_txt else 260
+    draw_c_text(d, 540, top_y, line1, f1, (190, 42, 36) if is_light else acc)
+    draw_c_text(d, 540, top_y + 84, line2, f2, fg_main)
 
-    ry = 566 if pill_txt else 522
-    draw_rounded(d, (96, ry, 984, ry + 80), 16, (220, 38, 38, 245))
+    ry = top_y + 172
+    draw_rounded(d, (96, ry, 984, ry + 80), 16, (208, 36, 36, 248))
     draw_c_text(d, 540, ry + 20, red_bar, fr, C_WHITE)
 
-    p_ids = cov.get("props") or ["condo", "gold", "compass"]
-    while len(p_ids) < 3:
-        p_ids.append("compass")
-    p_left = load_sticker_prop(p_ids[0], 500)
-    p_right = load_sticker_prop(p_ids[1], 500)
-    p_mid = load_sticker_prop(p_ids[2], 420)
-    paste_centered(bg, p_left, 295, 1025, scale=0.84)
-    paste_centered(bg, p_right, 795, 1045, scale=0.82)
-    paste_centered(bg, p_mid, 540, 1200, scale=0.72)
+    if hero_photo is not None:
+        _paste_rounded_media(bg, hero_photo, (88, ry + 125, 992, 1385), radius=28, border_col=acc, border_w=4)
+    else:
+        p_ids = cov.get("props") or ["condo", "gold", "compass"]
+        while len(p_ids) < 3:
+            p_ids.append("compass")
+        p_left = load_sticker_prop(p_ids[0], 460)
+        p_right = load_sticker_prop(p_ids[1], 460)
+        p_mid = load_sticker_prop(p_ids[2], 380)
+        paste_centered(bg, p_left, 295, 1025, scale=0.80)
+        paste_centered(bg, p_right, 795, 1045, scale=0.78)
+        paste_centered(bg, p_mid, 540, 1185, scale=0.70)
 
-    draw_rounded(d, (88, 1425, 992, 1515), 20, (14, 21, 34, 244), outline=acc2, width=3)
+    draw_rounded(d, (88, 1430, 992, 1520), 20, card_bg, outline=acc2 if not is_light else C_INK, width=3)
     ft = fonts["k30"] if d.textlength(ticker, font=fonts["k30"]) <= 860 else fonts["b24"]
-    draw_c_text(d, 540, 1450, ticker, ft, C_WHITE)
+    draw_c_text(d, 540, 1455, ticker, ft, fg_main if is_light else C_WHITE)
 
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
     tmp_jpg = out_jpg.with_suffix(".tmp.jpg")
@@ -1115,39 +1506,45 @@ def _draw_broadcast_chrome(
     fonts: Dict[str, Any],
     theme: Optional[Dict[str, Any]] = None,
     frame_style: str = "tiktok_frame",
+    edit_style: str = "cinematic_broll",
 ) -> None:
     th = theme or THEME_CATALOG["amber_night"]
     acc = th["accent"]
     acc2 = th["accent2"]
+    is_light = _is_light_edit_style(edit_style)
+    bar_bg = (252, 249, 243) if is_light else (12, 18, 29)
+    bar_fg = C_INK if is_light else C_WHITE
+    track_bg = (214, 206, 194) if is_light else (32, 42, 60)
     d = ImageDraw.Draw(frame)
 
     if frame_style == "tiktok_frame":
-        draw_rounded(d, (24, 72, W - 24, H - 108), 32, None, outline=_mix_rgb(acc, th["bg_dark"], 0.36), width=3)
+        frame_col = _mix_rgb(acc, (245, 241, 233) if is_light else th["bg_dark"], 0.42)
+        draw_rounded(d, (24, 72, W - 24, H - 108), 32, None, outline=frame_col, width=3)
 
     prog = max(0.0, min(1.0, gt / max(0.1, total_dur)))
-    d.rectangle((56, 102, 1024, 106), fill=(32, 42, 60))
-    d.rectangle((56, 102, 56 + int(968 * prog), 106), fill=acc)
+    d.rectangle((56, 102, 1024, 107), fill=track_bg)
+    d.rectangle((56, 102, 56 + int(968 * prog), 107), fill=acc)
 
     if frame_style == "tiktok_frame":
-        draw_rounded(d, (56, 114, 1024, 174), 14, (12, 18, 29), outline=_mix_rgb(acc, (12, 18, 29), 0.50), width=2)
+        draw_rounded(d, (56, 116, 1024, 174), 14, bar_bg, outline=_mix_rgb(acc, bar_bg, 0.50), width=2)
         pulse = 0.65 + 0.35 * math.sin(gt * 5.2)
-        d.ellipse((78, 136, 94, 152), fill=_mix_rgb(acc, (12, 18, 29), pulse))
+        d.ellipse((78, 137, 94, 153), fill=_mix_rgb(acc, bar_bg, pulse))
         b_txt = _sanitize_text(brand).upper()[:18]
         if b_txt:
-            d.text((108, 130), b_txt, font=fonts["b24"], fill=acc)
+            d.text((108, 131), b_txt, font=fonts["b24"], fill=acc if not is_light else (180, 42, 32))
             sep_x = int(124 + d.textlength(b_txt, font=fonts["b24"]))
-            d.line([(sep_x, 128), (sep_x, 160)], fill=(70, 86, 112), width=2)
-            d.text((sep_x + 16, 131), _sanitize_text(kicker).upper()[:30], font=fonts["b22"], fill=C_WHITE)
+            d.line([(sep_x, 129), (sep_x, 161)], fill=(180, 172, 160) if is_light else (70, 86, 112), width=2)
+            d.text((sep_x + 16, 132), _sanitize_text(kicker).upper()[:30], font=fonts["b22"], fill=bar_fg)
         else:
-            d.text((108, 131), _sanitize_text(kicker).upper()[:42], font=fonts["b24"], fill=C_WHITE)
-        d.text((925, 131), f"{idx:02d}/{total_scenes:02d}", font=fonts["b22"], fill=acc2)
+            d.text((108, 132), _sanitize_text(kicker).upper()[:42], font=fonts["b24"], fill=bar_fg)
+        d.text((925, 132), f"{idx:02d}/{total_scenes:02d}", font=fonts["b22"], fill=(72, 82, 96) if is_light else acc2)
 
     if source:
         src_txt = f"NGUỒN: {_sanitize_text(source)[:56]}"
         sw = d.textlength(src_txt, font=fonts["b22"])
-        sx0 = int(505 - (sw + 34) / 2)
-        draw_rounded(d, (sx0, 1416, sx0 + int(sw + 34), 1456), 10, (12, 18, 29), outline=(65, 86, 118), width=2)
-        d.text((sx0 + 17, 1423), src_txt, font=fonts["b22"], fill=(196, 210, 232))
+        sx0 = int(540 - (sw + 36) / 2)
+        draw_rounded(d, (sx0, 1576, sx0 + int(sw + 36), 1618), 12, bar_bg, outline=(190, 182, 170) if is_light else (65, 86, 118), width=2)
+        d.text((sx0 + 18, 1584), src_txt, font=fonts["b22"], fill=(82, 90, 104) if is_light else (196, 210, 232))
 
 
 def _draw_safe_subtitle(
@@ -1244,8 +1641,24 @@ def render_single_scene_frame(
     loc_cfg: Dict[str, Any],
     broll_cache: Optional[Dict[str, Any]] = None,
     broll_fps: int = 12,
+    edit_style: str = "cinematic_broll",
+    theme: Optional[Dict[str, Any]] = None,
+    scene_media: Optional[Dict[str, Any]] = None,
+    scene_dur: float = 8.0,
+    beats: Optional[Dict[str, Any]] = None,
+    scene_idx: int = 0,
 ) -> Image.Image:
-    tpl = sc.get("template") or "dossier_card"
+    th = theme or THEME_CATALOG["amber_night"]
+    acc = th["accent"]
+    acc2 = th["accent2"]
+    is_light = _is_light_edit_style(edit_style)
+    fg_main = C_INK if is_light else C_WHITE
+    fg_sub = (78, 86, 98) if is_light else (190, 206, 226)
+    card_bg = (255, 253, 248) if is_light else (14, 22, 36)
+    card_border = (212, 202, 188) if is_light else (58, 78, 108)
+    bar_track = (224, 216, 204) if is_light else (28, 40, 60)
+
+    tpl = sc.get("template") or "split_visual"
     h1 = _sanitize_text(sc.get("headline1") or sc.get("headline") or "").upper()
     h2 = _sanitize_text(sc.get("headline2") or "").upper()
     hero_stat = _sanitize_text(sc.get("hero_stat") or "").upper()
@@ -1256,10 +1669,222 @@ def render_single_scene_frame(
     prop_im = props_cache.get(prop_id) or props_cache["compass"]
     prop2_im = props_cache.get(prop2_id) or props_cache["vault"]
 
-    # 1. SATELLITE -> REAL B-ROLL OPENING
+    bt_cfg = beats or {}
+    it_ts: List[float] = bt_cfg.get("items") or [max(0.25, scene_dur * (0.12 + 0.24 * i)) for i in range(max(3, len(items)))]
+    t_hero = float(bt_cfg.get("hero", 0.25))
+    t_call = float(bt_cfg.get("callout", max(1.2, scene_dur * 0.62)))
+
+    def _it_prog(idx: int, ramp: float = 0.45) -> float:
+        t0 = it_ts[idx] if idx < len(it_ts) else (0.35 + idx * 0.65)
+        return ease_out_cubic(max(0.0, min(1.0, (lt - t0) / max(0.18, ramp))))
+
+    def _it_pop(idx: int, ramp: float = 0.42) -> float:
+        t0 = it_ts[idx] if idx < len(it_ts) else (0.35 + idx * 0.65)
+        return ease_out_back(max(0.0, min(1.0, (lt - t0) / max(0.18, ramp))))
+
+    def _scene_photo(tw: int, th_px: int) -> Optional[Image.Image]:
+        return _get_scene_visual_image(
+            scene_media, lt, scene_dur, tw, th_px,
+            broll_fps=broll_fps, broll_cache=broll_cache, mode_seed=scene_idx,
+        )
+
+    # A. CINEMATIC HERO — Full-bleed matched B-roll / Ken Burns photo + synced editorial headline & stat chips
+    if tpl == "cinematic_hero":
+        bg_vis = _scene_photo(W, H)
+        fr = bg_vis if bg_vis is not None else base_canvas.copy()
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        do = ImageDraw.Draw(ov)
+        # Cinematic top + bottom gradient scrim so visuals shine in the center while typography pops
+        for yi in range(0, 620, 20):
+            a = int(205 * (1.0 - yi / 620.0))
+            do.rectangle((0, yi, W, yi + 20), fill=(8, 12, 20, a))
+        for yi in range(960, H, 20):
+            a = int(230 * ((yi - 960) / float(H - 960)))
+            do.rectangle((0, yi, W, yi + 20), fill=(8, 12, 20, a))
+        yo = int((1.0 - ease_out_cubic(min(1.0, lt / 0.45))) * 36)
+        k_txt = _sanitize_text(sc.get("kicker") or "TIÊU ĐIỂM").upper()[:24]
+        kw = int(min(560, max(220, do.textlength(k_txt, font=fonts["k28"]) + 52)))
+        draw_rounded(do, (66, 224 + yo, 66 + kw, 276 + yo), 12, acc + (246,))
+        do.text((92, 234 + yo), k_txt, font=fonts["k28"], fill=C_BG_DEEP)
+        f_h1 = fonts["k56"] if do.textlength(h1, font=fonts["k56"]) <= 940 else fonts["k44"]
+        do.text((66, 300 + yo), h1[:32], font=f_h1, fill=C_WHITE)
+        if h2:
+            f_h2 = fonts["k44"] if do.textlength(h2, font=fonts["k44"]) <= 940 else fonts["k36"]
+            do.text((66, 376 + yo), h2[:34], font=f_h2, fill=acc)
+        hp = ease_out_back(max(0.0, min(1.0, (lt - t_hero) / 0.42)))
+        if hero_stat and hp > 0.01:
+            hy = int(1060 + (1.0 - hp) * 44)
+            draw_rounded(do, (66, hy, 1014, hy + 190), 26, (10, 16, 28, 228), outline=acc, width=3)
+            do.text((102, hy + 24), hero_stat[:22], font=fonts["k64"], fill=acc)
+            for li, ln in enumerate(wrap_text_px(do, note, fonts["b26"], 840, 2)):
+                do.text((102, hy + 108 + li * 36), ln, font=fonts["b26"], fill=C_WHITE)
+        cols = [acc, acc2, C_RED]
+        for i, it in enumerate(items[:3]):
+            pp = _it_pop(i)
+            if pp <= 0.01:
+                continue
+            px0, py0 = 66 + i * 324, int(1300 + (1.0 - pp) * 50)
+            col = cols[i % 3]
+            draw_rounded(do, (px0, py0, px0 + 300, py0 + 185), 22, (10, 17, 29, 232), outline=col, width=2)
+            draw_c_text(do, px0 + 150, py0 + 26, _sanitize_text(str(it.get("label", ""))).upper()[:18], fonts["b22"], (190, 206, 228))
+            val = _sanitize_text(str(it.get("value", ""))).upper()[:12]
+            vf = fonts["k44"] if do.textlength(val, font=fonts["k44"]) <= 270 else fonts["k32"]
+            draw_c_text(do, px0 + 150, py0 + 78, val, vf, col)
+        fr.paste(ov, (0, 0), ov)
+        return fr
+
+    # B. SPLIT VISUAL — Top 52% live matched B-roll/photo frame + Bottom editorial analysis synced to voice
+    if tpl == "split_visual":
+        fr = base_canvas.copy()
+        d = ImageDraw.Draw(fr)
+        vis = _scene_photo(948, 610)
+        media_box = (66, 210, 1014, 820)
+        if vis is not None:
+            _paste_rounded_media(fr, vis, media_box, radius=28, border_col=acc, border_w=3)
+        else:
+            draw_rounded(d, media_box, 28, card_bg, outline=acc, width=3)
+            paste_centered(fr, prop_im, 540, 515, scale=0.82)
+        # Floating kicker & hero stat pill anchored on bottom edge of visual frame
+        if hero_stat:
+            hw = int(min(680, max(260, d.textlength(hero_stat[:22], font=fonts["k36"]) + 64)))
+            draw_rounded(d, (92, 746, 92 + hw, 804), 14, acc)
+            d.text((120, 756), hero_stat[:22], font=fonts["k36"], fill=C_BG_DEEP)
+        f_h1 = fonts["k48"] if d.textlength(h1, font=fonts["k48"]) <= 948 else fonts["k40"]
+        d.text((66, 852), h1[:34], font=f_h1, fill=fg_main)
+        if h2:
+            d.text((66, 916), h2[:40], font=fonts["k32"], fill=(190, 42, 36) if is_light else acc2)
+        cy = 984
+        cols = [acc, acc2, C_RED]
+        for i, it in enumerate(items[:3]):
+            rp = _it_prog(i, 0.42)
+            if rp <= 0.01:
+                continue
+            dx = int((1.0 - rp) * 44)
+            col = cols[i % 3]
+            draw_rounded(d, (66 + dx, cy, 1014 + dx, cy + 148), 20, card_bg, outline=col if i == 0 else card_border, width=2)
+            draw_rounded(d, (88 + dx, cy + 26, 100 + dx, cy + 122), 6, col)
+            d.text((124 + dx, cy + 22), _sanitize_text(str(it.get("label", ""))).upper()[:30], font=fonts["b24"], fill=fg_sub)
+            val = _sanitize_text(str(it.get("value", ""))).upper()[:18]
+            d.text((124 + dx, cy + 62), val, font=fonts["k36"], fill=fg_main)
+            sub_t = _sanitize_text(str(it.get("sub", "")))[:40]
+            if sub_t:
+                d.text((124 + dx, cy + 108), sub_t, font=fonts["b22"], fill=fg_sub)
+            cy += 166
+        return fr
+
+    # C. STAT SPOTLIGHT — Giant hero number over dimmed matched scene visual + synced evidence chips
+    if tpl == "stat_spotlight":
+        vis = _scene_photo(W, H)
+        if vis is not None:
+            fr = ImageEnhance.Brightness(vis).enhance(0.32 if not is_light else 0.42)
+        else:
+            fr = base_canvas.copy()
+        d = ImageDraw.Draw(fr)
+        f_h1 = fonts["k48"] if d.textlength(h1, font=fonts["k48"]) <= 940 else fonts["k40"]
+        draw_c_text(d, 540, 232, h1[:32], f_h1, C_WHITE)
+        if h2:
+            draw_c_text(d, 540, 300, h2[:36], fonts["k32"], acc2)
+        hp = ease_out_back(max(0.0, min(1.0, (lt - t_hero) / 0.48)))
+        if hp > 0.01:
+            by = int(420 + (1.0 - hp) * 60)
+            draw_rounded(d, (66, by, 1014, by + 350), 30, (12, 18, 30), outline=acc, width=4)
+            draw_c_text(d, 540, by + 34, _sanitize_text(sc.get("kicker") or "CON SỐ ĐÁNG CHÚ Ý").upper()[:30], fonts["b26"], acc2)
+            sf = fonts["k72"] if d.textlength(hero_stat[:16], font=fonts["k72"]) <= 880 else fonts["k56"]
+            draw_c_text(d, 540, by + 102, hero_stat[:18], sf, acc)
+            for li, ln in enumerate(wrap_text_px(d, note, fonts["b28"], 860, 2)):
+                draw_c_text(d, 540, by + 224 + li * 42, ln, fonts["b28"], C_WHITE)
+        cy = 840
+        cols = [acc, acc2, C_RED]
+        for i, it in enumerate(items[:3]):
+            rp = _it_prog(i, 0.42)
+            if rp <= 0.01:
+                continue
+            yo = int((1.0 - rp) * 38)
+            col = cols[i % 3]
+            draw_rounded(d, (66, cy + yo, 1014, cy + 178 + yo), 22, (12, 18, 30), outline=col, width=2)
+            d.text((104, cy + 26 + yo), _sanitize_text(str(it.get("label", ""))).upper()[:30], font=fonts["b24"], fill=(186, 202, 224))
+            val = _sanitize_text(str(it.get("value", ""))).upper()[:18]
+            vw = d.textlength(val, font=fonts["k40"])
+            d.text((974 - vw, cy + 22 + yo), val, font=fonts["k40"], fill=col)
+            for li, ln in enumerate(wrap_text_px(d, str(it.get("sub", "")), fonts["b24"], 850, 2)):
+                d.text((104, cy + 84 + li * 36 + yo), ln, font=fonts["b24"], fill=C_WHITE)
+            cy += 204
+        return fr
+
+    # D. TIMELINE STEPS — 3-step progression lighting up beat-by-beat with matched scene photo header
+    if tpl == "timeline_steps":
+        fr = base_canvas.copy()
+        d = ImageDraw.Draw(fr)
+        f_h1 = fonts["k48"] if d.textlength(h1, font=fonts["k48"]) <= 940 else fonts["k40"]
+        draw_c_text(d, 540, 210, h1[:32], f_h1, fg_main)
+        if h2:
+            draw_c_text(d, 540, 274, h2[:36], fonts["k32"], (190, 42, 36) if is_light else acc)
+        vis = _scene_photo(948, 340)
+        if vis is not None:
+            _paste_rounded_media(fr, vis, (66, 340, 1014, 680), radius=24, border_col=acc, border_w=3)
+        # Vertical spine + 3 synced steps
+        d.line([(122, 760), (122, 1410)], fill=bar_track, width=6)
+        cols = [acc, acc2, C_MINT if not is_light else (16, 128, 92)]
+        sy = 735
+        for i, it in enumerate(items[:3]):
+            rp = _it_prog(i, 0.45)
+            col = cols[i % 3]
+            active_dot = col if rp > 0.05 else bar_track
+            d.ellipse((98, sy + 52, 146, sy + 100), fill=active_dot, outline=fg_main if rp > 0.05 else card_border, width=3)
+            draw_c_text(d, 122, sy + 60, f"{i+1}", fonts["k28"], C_BG_DEEP if rp > 0.05 else fg_sub)
+            if rp > 0.01:
+                dx = int((1.0 - rp) * 48)
+                draw_rounded(d, (176 + dx, sy, 1014 + dx, sy + 204), 22, card_bg, outline=col, width=3)
+                d.text((210 + dx, sy + 22), _sanitize_text(str(it.get("label", ""))).upper()[:28], font=fonts["b24"], fill=col)
+                d.text((210 + dx, sy + 62), _sanitize_text(str(it.get("value", ""))).upper()[:22], font=fonts["k36"], fill=fg_main)
+                for li, ln in enumerate(wrap_text_px(d, str(it.get("sub", "")), fonts["b24"], 760, 2)):
+                    d.text((210 + dx, sy + 118 + li * 34), ln, font=fonts["b24"], fill=fg_sub)
+            sy += 232
+        return fr
+
+    # E. QUOTE PUNCH — Editorial hook / twist / strong closing over cinematic matched backdrop
+    if tpl == "quote_punch":
+        vis = _scene_photo(W, H)
+        if vis is not None:
+            fr = ImageEnhance.Brightness(vis).enhance(0.36)
+        else:
+            fr = base_canvas.copy()
+        d = ImageDraw.Draw(fr)
+        p_in = ease_out_cubic(min(1.0, lt / 0.5))
+        yo = int((1.0 - p_in) * 45)
+        draw_rounded(d, (66, 360 + yo, 1014, 1020 + yo), 30, (12, 18, 30), outline=acc, width=4)
+        draw_rounded(d, (110, 404 + yo, 124, 540 + yo), 6, acc)
+        d.text((152, 404 + yo), _sanitize_text(sc.get("kicker") or "GÓC NHÌN ĐẮT GIÁ").upper()[:28], font=fonts["b26"], fill=acc2)
+        f_q = fonts["k52"] if d.textlength(h1, font=fonts["k52"]) <= 800 else fonts["k40"]
+        d.text((152, 456 + yo), h1[:26], font=f_q, fill=C_WHITE)
+        if h2:
+            d.text((152, 526 + yo), h2[:30], font=fonts["k36"], fill=acc)
+        # Main thesis / quote lines
+        quote_body = note or " · ".join(_sanitize_text(str(it.get("label", ""))) for it in items[:2])
+        for li, ln in enumerate(wrap_text_px(d, quote_body, fonts["k36"], 840, 4)):
+            d.text((110, 626 + yo + li * 54), ln, font=fonts["k36"], fill=(232, 240, 250))
+        if hero_stat:
+            draw_rounded(d, (110, 886 + yo, 970, 976 + yo), 18, acc)
+            draw_c_text(d, 540, 906 + yo, hero_stat[:30], fonts["k40"], C_BG_DEEP)
+        # Bottom synced takeaways
+        cols = [acc, acc2]
+        for i, it in enumerate(items[:2]):
+            pp = _it_pop(i)
+            if pp <= 0.01:
+                continue
+            px0, py0 = 66 + i * 488, int(1100 + (1.0 - pp) * 48)
+            col = cols[i % 2]
+            draw_rounded(d, (px0, py0, px0 + 460, py0 + 300), 24, (12, 18, 30), outline=col, width=3)
+            d.text((px0 + 28, py0 + 28), _sanitize_text(str(it.get("label", ""))).upper()[:20], font=fonts["b24"], fill=col)
+            d.text((px0 + 28, py0 + 72), _sanitize_text(str(it.get("value", ""))).upper()[:16], font=fonts["k40"], fill=C_WHITE)
+            for li, ln in enumerate(wrap_text_px(d, str(it.get("sub", "")), fonts["b24"], 404, 3)):
+                d.text((px0 + 28, py0 + 138 + li * 36), ln, font=fonts["b24"], fill=(196, 212, 232))
+        return fr
+
+    # 1. SATELLITE -> REAL B-ROLL OPENING (used ONLY when location is relevant)
     if tpl == "satellite_broll":
-        if lt < 2.35 and sat_img is not None:
-            zm = 1.0 + 0.045 * ease_out_cubic(lt / 2.35)
+        if lt < 2.25 and sat_img is not None:
+            zm = 1.0 + 0.045 * ease_out_cubic(lt / 2.25)
             sw, sh = sat_img.size
             cw, ch = int(W / zm), int(H / zm)
             x0, y0 = max(0, (sw - cw) // 2), max(0, (sh - ch) // 2)
@@ -1272,14 +1897,17 @@ def render_single_scene_frame(
             rw = int(18 + ((lt * 58) % 54))
             aw = int(205 * (1.0 - ((lt * 58) % 54) / 54.0))
             do.ellipse((px - rw, py - rw, px + rw, py + rw), outline=(34, 211, 238, aw), width=4)
-            do.ellipse((px - 14, py - 14, px + 14, py + 14), fill=C_AMBER + (255,), outline=C_WHITE, width=3)
-            draw_rounded(do, (px + 26, py - 44, px + 448, py + 44), 14, (10, 16, 28, 234), outline=C_CYAN, width=2)
-            do.text((px + 44, py - 32), _sanitize_text(loc_cfg.get("pin_title", "VIỆT NAM"))[:24], font=fonts["k28"], fill=C_AMBER)
-            do.text((px + 44, py + 6), _sanitize_text(loc_cfg.get("pin_sub", "HỒ SƠ 2026"))[:26], font=fonts["b22"], fill=C_CYAN)
+            do.ellipse((px - 14, py - 14, px + 14, py + 14), fill=acc + (255,), outline=C_WHITE, width=3)
+            draw_rounded(do, (px + 26, py - 44, px + 448, py + 44), 14, (10, 16, 28, 234), outline=acc2, width=2)
+            do.text((px + 44, py - 32), _sanitize_text(loc_cfg.get("pin_title", "VIỆT NAM"))[:24], font=fonts["k28"], fill=acc)
+            do.text((px + 44, py + 6), _sanitize_text(loc_cfg.get("pin_sub", "HỒ SƠ 2026"))[:26], font=fonts["b22"], fill=acc2)
             fr.paste(ov, (0, 0), ov)
         else:
-            bt = max(0.0, lt - 2.35)
-            if not broll_frames:
+            bt = max(0.0, lt - 2.25)
+            vis = _scene_photo(W, H)
+            if vis is not None:
+                fr = vis
+            elif not broll_frames:
                 fr = base_canvas.copy()
             else:
                 b_idx = int(bt * broll_fps) % len(broll_frames)
@@ -1301,23 +1929,23 @@ def render_single_scene_frame(
             ov = Image.new("RGBA", (W, H), (8, 13, 22, 136))
             do = ImageDraw.Draw(ov)
             yo = int((1.0 - ease_out_back(min(1.0, bt / 0.45))) * 45)
-            draw_rounded(do, (66, 255 + yo, 1014, 600 + yo), 26, (10, 16, 28, 232), outline=C_AMBER, width=3)
+            draw_rounded(do, (66, 255 + yo, 1014, 600 + yo), 26, (10, 16, 28, 232), outline=acc, width=3)
             draw_rounded(do, (106, 284 + yo, 520, 334 + yo), 10, (220, 38, 38, 245))
             do.text((126, 294 + yo), _sanitize_text(sc.get("kicker") or "NGHỊCH LÝ NÓNG").upper()[:24], font=fonts["k28"], fill=C_WHITE)
             do.text((106, 356 + yo), h1[:26], font=fonts["k48"], fill=C_WHITE)
             do.text((106, 424 + yo), h2[:28], font=fonts["k44"], fill=(210, 224, 242))
-            do.text((106, 496 + yo), hero_stat[:22], font=fonts["k56"], fill=C_AMBER)
+            do.text((106, 496 + yo), hero_stat[:22], font=fonts["k56"], fill=acc)
 
-            cols = [C_AMBER, C_RED, C_CYAN]
+            cols = [acc, C_RED, acc2]
             for i, it in enumerate(items[:3]):
-                pp = ease_out_back(max(0.0, min(1.0, (bt - 0.45 - i * 0.22) / 0.40)))
+                pp = _it_pop(i)
                 if pp <= 0.01:
                     continue
-                px0, py0 = 66 + i * 324, int(1165 + (1.0 - pp) * 60)
+                px0, py0 = 66 + i * 324, int(1240 + (1.0 - pp) * 60)
                 col = cols[i % 3]
-                draw_rounded(do, (px0, py0, px0 + 300, py0 + 150), 20, (10, 17, 29, 238), outline=col, width=2)
-                draw_c_text(do, px0 + 150, py0 + 22, str(it.get("label", ""))[:18].upper(), fonts["b22"], (185, 200, 222))
-                draw_c_text(do, px0 + 150, py0 + 68, str(it.get("value", ""))[:12].upper(), fonts["k44"], col)
+                draw_rounded(do, (px0, py0, px0 + 300, py0 + 165), 20, (10, 17, 29, 238), outline=col, width=2)
+                draw_c_text(do, px0 + 150, py0 + 24, str(it.get("label", ""))[:18].upper(), fonts["b22"], (185, 200, 222))
+                draw_c_text(do, px0 + 150, py0 + 72, str(it.get("value", ""))[:12].upper(), fonts["k44"], col)
             fr.paste(ov, (0, 0), ov)
         return fr
 
@@ -1325,73 +1953,82 @@ def render_single_scene_frame(
     d = ImageDraw.Draw(fr)
     f_h1 = fonts["k48"] if d.textlength(h1, font=fonts["k48"]) <= 960 else fonts["k40"]
     f_h2 = fonts["k40"] if d.textlength(h2, font=fonts["k40"]) <= 960 else fonts["k32"]
-    draw_c_text(d, 540, 210, h1, f_h1, C_WHITE)
+    draw_c_text(d, 540, 210, h1, f_h1, fg_main)
     if h2:
-        draw_c_text(d, 540, 276, h2, f_h2, C_AMBER if tpl not in ("bar_comparison", "stress_meter") else C_CYAN)
+        h2_col = (190, 42, 36) if is_light else (acc if tpl not in ("bar_comparison", "stress_meter") else acc2)
+        draw_c_text(d, 540, 276, h2, f_h2, h2_col)
 
-    # 2. DOSSIER CARD + STUDIO CUTOUT
+    # 2. DOSSIER CARD + MATCHED SCENE PHOTO
     if tpl == "dossier_card":
-        p_pr = ease_out_cubic(min(1.0, lt / 0.8))
-        paste_centered(fr, prop_im, 825, int(860 + (1.0 - p_pr) * 120), scale=0.82)
-        draw_rounded(d, (56, 368, 636, 856), 24, C_PAPER + (250,), outline=(188, 174, 150, 255), width=3)
-        draw_rounded(d, (80, 390, 92, 430), 5, C_AMBER)
-        d.text((106, 392), _sanitize_text(sc.get("kicker") or "HỒ SƠ DỮ LIỆU").upper()[:22], font=fonts["k30"], fill=C_INK)
-        d.line([(80, 444), (612, 444)], fill=(206, 196, 178, 255), width=2)
-        cy = 466
-        cols = [C_RED, C_AMBER, C_INK]
+        vis = _scene_photo(360, 560)
+        if vis is not None:
+            _paste_rounded_media(fr, vis, (654, 368, 1014, 928), radius=24, border_col=acc, border_w=3)
+        else:
+            p_pr = ease_out_cubic(min(1.0, lt / 0.8))
+            paste_centered(fr, prop_im, 825, int(860 + (1.0 - p_pr) * 120), scale=0.82)
+        draw_rounded(d, (56, 368, 632, 928), 24, C_PAPER if not is_light else (255, 253, 248), outline=(188, 174, 150), width=3)
+        draw_rounded(d, (80, 392, 92, 432), 5, acc)
+        d.text((106, 394), _sanitize_text(sc.get("kicker") or "HỒ SƠ DỮ LIỆU").upper()[:22], font=fonts["k30"], fill=C_INK)
+        d.line([(80, 446), (608, 446)], fill=(206, 196, 178), width=2)
+        cy = 472
+        cols = [C_RED, acc, C_INK]
         for idx, it in enumerate(items[:3]):
-            rp = ease_out_cubic(max(0.0, min(1.0, (lt - 0.35 - idx * 0.65) / 0.55)))
+            rp = _it_prog(idx, 0.48)
             if rp > 0.01:
                 d.text((84, cy), _sanitize_text(str(it.get("label", ""))).upper()[:28], font=fonts["b22"], fill=(92, 84, 72))
                 val = _sanitize_text(str(it.get("value", ""))).upper()[:18]
                 vw = d.textlength(val, font=fonts["k40"])
                 col = cols[idx % 3]
-                draw_rounded(d, (80, cy + 32, 80 + int((vw + 22) * rp), cy + 84), 10, _mix_rgb(col, C_PAPER, 0.26))
-                d.text((90, cy + 34), val, font=fonts["k40"], fill=C_INK)
-            cy += 112
-        p_b = ease_out_back(max(0.0, min(1.0, (lt - 2.6) / 0.5)))
+                draw_rounded(d, (80, cy + 34, 80 + int((vw + 22) * rp), cy + 88), 10, _mix_rgb(col, C_PAPER, 0.26))
+                d.text((90, cy + 36), val, font=fonts["k40"], fill=C_INK)
+            cy += 136
+        p_b = ease_out_back(max(0.0, min(1.0, (lt - t_call) / 0.48)))
         if p_b > 0.01:
-            by = int(918 + (1.0 - p_b) * 60)
-            draw_rounded(d, (56, by, 636, by + 305), 24, (15, 24, 38, 246), outline=C_AMBER, width=3)
-            d.text((88, by + 26), "CHỈ SỐ TRỌNG TÂM", font=fonts["b24"], fill=C_CYAN)
-            d.text((88, by + 74), hero_stat[:16], font=fonts["k64"], fill=C_AMBER)
-            for li, ln in enumerate(wrap_text_px(d, note, fonts["b24"], 510, 2)):
-                d.text((88, by + 174 + li * 38), ln, font=fonts["b24"], fill=C_WHITE)
+            by = int(986 + (1.0 - p_b) * 55)
+            draw_rounded(d, (56, by, 1014, by + 310), 26, card_bg, outline=acc, width=3)
+            d.text((96, by + 28), "CHỈ SỐ TRỌNG TÂM", font=fonts["b24"], fill=acc2 if not is_light else (180, 42, 32))
+            d.text((96, by + 76), hero_stat[:22], font=fonts["k64"], fill=acc if not is_light else C_INK)
+            for li, ln in enumerate(wrap_text_px(d, note, fonts["b26"], 840, 2)):
+                d.text((96, by + 178 + li * 40), ln, font=fonts["b26"], fill=fg_main)
         return fr
 
-    # 3. BAR COMPARISON
+    # 3. BAR COMPARISON + MATCHED SCENE PHOTO
     if tpl == "bar_comparison":
-        draw_rounded(d, (66, 355, 1014, 915), 26, (14, 22, 36, 242), outline=(60, 82, 114, 190), width=2)
-        d.text((104, 386), _sanitize_text(sc.get("kicker") or "SO SÁNH TRỰC DIỆN").upper()[:36], font=fonts["b24"], fill=C_AMBER)
+        draw_rounded(d, (66, 355, 1014, 915), 26, card_bg, outline=card_border, width=2)
+        d.text((104, 386), _sanitize_text(sc.get("kicker") or "SO SÁNH TRỰC DIỆN").upper()[:36], font=fonts["b24"], fill=(190, 42, 36) if is_light else acc)
         ry = 450
-        cols = [C_AMBER, C_CYAN, C_RED]
+        cols = [acc, acc2, C_RED]
         for i, it in enumerate(items[:3]):
-            bp = ease_out_cubic(max(0.0, min(1.0, (lt - 0.35 - i * 0.65) / 0.90)))
+            bp = _it_prog(i, 0.72)
             pct = max(0.12, min(1.0, float(it.get("weight", 0.7 - i * 0.18))))
             col = cols[i % 3]
-            d.text((104, ry), _sanitize_text(str(it.get("label", ""))).upper()[:30], font=fonts["k28"], fill=C_WHITE)
+            d.text((104, ry), _sanitize_text(str(it.get("label", ""))).upper()[:30], font=fonts["k28"], fill=fg_main)
             val = _sanitize_text(str(it.get("value", ""))).upper()[:16]
             vw = d.textlength(val, font=fonts["k36"])
-            d.text((974 - vw, ry - 4), val, font=fonts["k36"], fill=col)
-            d.text((104, ry + 40), _sanitize_text(str(it.get("sub", "")))[:42], font=fonts["b22"], fill=(176, 194, 218))
-            draw_rounded(d, (104, ry + 78, 974, ry + 114), 10, (28, 40, 60, 225))
+            d.text((974 - vw, ry - 4), val, font=fonts["k36"], fill=col if not is_light else C_INK)
+            d.text((104, ry + 40), _sanitize_text(str(it.get("sub", "")))[:42], font=fonts["b22"], fill=fg_sub)
+            draw_rounded(d, (104, ry + 78, 974, ry + 114), 10, bar_track)
             draw_rounded(d, (104, ry + 78, 104 + max(18, int(870 * pct * bp)), ry + 114), 10, col)
             ry += 152
-        paste_centered(fr, prop_im, 280, 1150, scale=0.72)
-        draw_rounded(d, (515, 965, 1014, 1300), 24, (14, 24, 40, 244), outline=C_CYAN, width=3)
-        d.text((548, 995), "ĐIỂM NHẤN DỮ LIỆU", font=fonts["b24"], fill=C_CYAN)
-        d.text((548, 1044), hero_stat[:15], font=fonts["k56"], fill=C_AMBER)
-        for li, ln in enumerate(wrap_text_px(d, note, fonts["b24"], 430, 3)):
-            d.text((548, 1136 + li * 38), ln, font=fonts["b24"], fill=C_WHITE)
+        vis = _scene_photo(420, 380)
+        if vis is not None:
+            _paste_rounded_media(fr, vis, (66, 965, 486, 1345), radius=24, border_col=acc, border_w=3)
+        else:
+            paste_centered(fr, prop_im, 280, 1155, scale=0.72)
+        draw_rounded(d, (515, 965, 1014, 1345), 24, card_bg, outline=acc2 if not is_light else C_INK, width=3)
+        d.text((548, 998), "ĐIỂM NHẤN DỮ LIỆU", font=fonts["b24"], fill=acc2 if not is_light else (180, 42, 32))
+        d.text((548, 1048), hero_stat[:15], font=fonts["k56"], fill=acc if not is_light else C_INK)
+        for li, ln in enumerate(wrap_text_px(d, note, fonts["b24"], 430, 4)):
+            d.text((548, 1140 + li * 38), ln, font=fonts["b24"], fill=fg_main)
         return fr
 
-    # 4. TREND / CRASH CHART
+    # 4. TREND / CRASH CHART + MATCHED SCENE PHOTO
     if tpl == "trend_crash_chart":
-        draw_rounded(d, (68, 360, 1012, 890), 26, (13, 20, 33, 240), outline=(64, 82, 112, 190), width=2)
+        draw_rounded(d, (68, 360, 1012, 890), 26, card_bg, outline=card_border, width=2)
         for gy in (430, 545, 660, 775):
-            d.line([(125, gy), (968, gy)], fill=(42, 56, 78, 130), width=2)
+            d.line([(125, gy), (968, gy)], fill=bar_track, width=2)
         pts = [(150, 660), (330, 560), (520, 462), (735, 595), (945, 685)]
-        draw_p = ease_out_cubic(min(1.0, lt / 3.2))
+        draw_p = ease_out_cubic(min(1.0, lt / max(1.8, scene_dur * 0.52)))
         cur_f = draw_p * (len(pts) - 1)
         drawn = [pts[0]]
         for si in range(len(pts) - 1):
@@ -1402,32 +2039,36 @@ def render_single_scene_frame(
                 drawn.append((pts[si][0] + (pts[si + 1][0] - pts[si][0]) * f, pts[si][1] + (pts[si + 1][1] - pts[si][1]) * f))
                 break
         if len(drawn) >= 2:
-            d.polygon(drawn + [(drawn[-1][0], 815), (drawn[0][0], 815)], fill=_mix_rgb(C_AMBER, (13, 20, 33), 0.16))
+            d.polygon(drawn + [(drawn[-1][0], 815), (drawn[0][0], 815)], fill=_mix_rgb(acc, card_bg, 0.18))
             for si in range(len(drawn) - 1):
-                d.line([drawn[si], drawn[si + 1]], fill=C_AMBER if si < 2 else C_RED, width=9)
+                d.line([drawn[si], drawn[si + 1]], fill=acc if si < 2 else C_RED, width=9)
         lbl0 = _sanitize_text(items[0]["label"])[:16] if len(items) > 0 else "ĐẦU KỲ"
         lbl1 = _sanitize_text(items[1]["value"])[:18] if len(items) > 1 else "ĐỈNH SÓNG"
         lbl2 = _sanitize_text(items[2]["value"])[:18] if len(items) > 2 else "HIỆN TẠI"
         if draw_p >= 0.48:
             px, py = pts[2]
             d.ellipse((px - 12, py - 12, px + 12, py + 12), fill=C_RED, outline=C_WHITE, width=3)
-            draw_rounded(d, (px - 155, py - 76, px + 155, py - 20), 12, (220, 38, 38, 244))
+            draw_rounded(d, (px - 155, py - 76, px + 155, py - 20), 12, (220, 38, 38))
             draw_c_text(d, int(px), int(py - 65), lbl1.upper(), fonts["k28"], C_WHITE)
         if draw_p >= 0.94:
             ex, ey = pts[-1]
-            d.ellipse((ex - 12, ey - 12, ex + 12, ey + 12), fill=C_AMBER, outline=C_WHITE, width=3)
-            draw_rounded(d, (ex - 295, ey + 22, ex - 4, ey + 82), 12, (16, 26, 42, 244), outline=C_AMBER, width=2)
-            draw_c_text(d, int(ex - 150), int(ey + 35), lbl2.upper(), fonts["k28"], C_AMBER)
-        d.text((145, 832), lbl0.upper(), font=fonts["b24"], fill=(176, 192, 214))
-        paste_centered(fr, prop_im, 275, 1145, scale=0.76)
-        draw_rounded(d, (515, 955, 1012, 1295), 24, (14, 24, 38, 245), outline=C_CYAN, width=3)
-        d.text((545, 982), "BIẾN SỐ ĐI KÈM", font=fonts["b24"], fill=C_CYAN)
-        d.text((545, 1034), hero_stat[:14], font=fonts["k64"], fill=C_WHITE)
+            d.ellipse((ex - 12, ey - 12, ex + 12, ey + 12), fill=acc, outline=C_WHITE, width=3)
+            draw_rounded(d, (ex - 295, ey + 22, ex - 4, ey + 82), 12, card_bg, outline=acc, width=2)
+            draw_c_text(d, int(ex - 150), int(ey + 35), lbl2.upper(), fonts["k28"], acc if not is_light else C_INK)
+        d.text((145, 832), lbl0.upper(), font=fonts["b24"], fill=fg_sub)
+        vis = _scene_photo(420, 380)
+        if vis is not None:
+            _paste_rounded_media(fr, vis, (68, 955, 488, 1335), radius=24, border_col=acc, border_w=3)
+        else:
+            paste_centered(fr, prop_im, 275, 1145, scale=0.76)
+        draw_rounded(d, (515, 955, 1012, 1335), 24, card_bg, outline=acc2 if not is_light else C_INK, width=3)
+        d.text((545, 986), "BIẾN SỐ ĐI KÈM", font=fonts["b24"], fill=acc2 if not is_light else (180, 42, 32))
+        d.text((545, 1038), hero_stat[:14], font=fonts["k64"], fill=fg_main)
         for li, ln in enumerate(wrap_text_px(d, note, fonts["b24"], 435, 3)):
-            d.text((545, 1138 + li * 38), ln, font=fonts["b24"], fill=C_AMBER if li == 0 else (200, 216, 236))
+            d.text((545, 1142 + li * 38), ln, font=fonts["b24"], fill=acc if (li == 0 and not is_light) else fg_sub)
         return fr
 
-    # 5. DONUT METRICS
+    # 5. DONUT METRICS + MATCHED SCENE PHOTO
     if tpl == "donut_metrics":
         pct_num = 41.3
         m = re.search(r"(\d+(?:[.,]\d+)?)", hero_stat)
@@ -1439,132 +2080,144 @@ def render_single_scene_frame(
         rim = Image.new("RGBA", (s, s), (0, 0, 0, 0))
         dr = ImageDraw.Draw(rim)
         pad = (thick + 16) * ss
-        dr.arc((pad, pad, s - pad, s - pad), 0, 360, fill=(38, 50, 72, 220), width=thick * ss)
-        dr.arc((pad, pad, s - pad, s - pad), -90, -90 + max(2.0, 360.0 * (pct_num / 100.0) * ease_out_cubic(min(1.0, lt / 1.4))), fill=C_CYAN + (255,), width=thick * ss)
+        dr.arc((pad, pad, s - pad, s - pad), 0, 360, fill=bar_track + (220,), width=thick * ss)
+        dr.arc((pad, pad, s - pad, s - pad), -90, -90 + max(2.0, 360.0 * (pct_num / 100.0) * ease_out_cubic(min(1.0, max(0.0, lt - t_hero) / 1.1))), fill=acc2 + (255,), width=thick * ss)
         rim = rim.resize((s // ss, s // ss), Image.Resampling.LANCZOS)
         fr.paste(rim, (285 - rim.width // 2, 560 - rim.height // 2), rim)
-        draw_c_text(d, 285, 524, hero_stat[:10], fonts["k52"], C_CYAN)
-        draw_c_text(d, 285, 588, _sanitize_text(sc.get("kicker", ""))[:16].upper(), fonts["b22"], (206, 218, 236))
-        draw_rounded(d, (72, 745, 498, 845), 16, (15, 23, 36, 235), outline=(56, 76, 106, 180), width=2)
+        draw_c_text(d, 285, 524, hero_stat[:10], fonts["k52"], acc2 if not is_light else C_INK)
+        draw_c_text(d, 285, 588, _sanitize_text(sc.get("kicker", ""))[:16].upper(), fonts["b22"], fg_sub)
+        draw_rounded(d, (72, 745, 498, 845), 16, card_bg, outline=card_border, width=2)
         for li, ln in enumerate(wrap_text_px(d, note, fonts["b22"], 390, 2)):
-            draw_c_text(d, 285, 762 + li * 34, ln, fonts["b22"], C_AMBER if li == 1 else (196, 212, 234))
+            draw_c_text(d, 285, 762 + li * 34, ln, fonts["b22"], acc if (li == 1 and not is_light) else fg_main)
 
-        draw_rounded(d, (530, 390, 1020, 845), 22, (15, 23, 36, 235), outline=C_AMBER, width=2)
-        d.text((560, 418), "ĐỐI CHIẾU CHỈ SỐ", font=fonts["k30"], fill=C_AMBER)
+        draw_rounded(d, (530, 390, 1020, 845), 22, card_bg, outline=acc, width=2)
+        d.text((560, 418), "ĐỐI CHIẾU CHỈ SỐ", font=fonts["k30"], fill=(190, 42, 36) if is_light else acc)
         by = 486
-        cols = [(148, 163, 184), C_CYAN, C_AMBER]
+        cols = [(148, 163, 184), acc2, acc]
         for bi, it in enumerate(items[:3]):
-            bp = ease_out_cubic(max(0.0, min(1.0, (lt - 0.35 - bi * 0.35) / 0.75)))
+            bp = _it_prog(bi, 0.65)
             frac = max(0.15, min(1.0, float(it.get("weight", 0.55 + bi * 0.15))))
             col = cols[bi % 3]
-            d.text((560, by), _sanitize_text(str(it.get("label", ""))).upper()[:20], font=fonts["b22"], fill=(204, 216, 234))
+            d.text((560, by), _sanitize_text(str(it.get("label", ""))).upper()[:20], font=fonts["b22"], fill=fg_sub)
             val = _sanitize_text(str(it.get("value", ""))).upper()[:12]
-            d.text((984 - d.textlength(val, font=fonts["k28"]), by - 4), val, font=fonts["k28"], fill=col)
-            draw_rounded(d, (560, by + 38, 984, by + 64), 8, (30, 42, 62, 220))
+            d.text((984 - d.textlength(val, font=fonts["k28"]), by - 4), val, font=fonts["k28"], fill=col if not is_light else C_INK)
+            draw_rounded(d, (560, by + 38, 984, by + 64), 8, bar_track)
             draw_rounded(d, (560, by + 38, 560 + max(14, int(424 * frac * bp)), by + 64), 8, col)
             by += 110
-        paste_centered(fr, prop_im, 540, 1135, scale=0.84)
+        vis = _scene_photo(948, 430)
+        if vis is not None:
+            _paste_rounded_media(fr, vis, (66, 910, 1014, 1340), radius=24, border_col=acc, border_w=3)
+        else:
+            paste_centered(fr, prop_im, 540, 1135, scale=0.84)
         return fr
 
     # 6. PHYSICS BALANCE SCALE
     if tpl == "balance_scale":
-        draw_rounded(d, (76, 355, 1004, 520), 24, (14, 24, 38, 242), outline=C_CYAN, width=3)
-        draw_c_text(d, 540, 378, _sanitize_text(sc.get("kicker", "CÂN BẰNG DÒNG TIỀN")).upper()[:36], fonts["b24"], C_CYAN)
-        draw_c_text(d, 540, 424, hero_stat[:26], fonts["k48"], C_AMBER)
+        draw_rounded(d, (76, 355, 1004, 520), 24, card_bg, outline=acc2 if not is_light else C_INK, width=3)
+        draw_c_text(d, 540, 378, _sanitize_text(sc.get("kicker", "CÂN BẰNG DÒNG TIỀN")).upper()[:36], fonts["b24"], acc2 if not is_light else (180, 42, 32))
+        draw_c_text(d, 540, 424, hero_stat[:26], fonts["k48"], acc if not is_light else C_INK)
         l_lbl = _sanitize_text(items[0]["label"]).upper() if len(items) > 0 else "RỦI RO FOMO"
         r_lbl = _sanitize_text(items[1]["label"]).upper() if len(items) > 1 else "DÒNG TIỀN THỰC"
         _draw_balance_scale(fr, d, 540, 800, lt, prop_im, prop2_im, l_lbl, r_lbl, fonts["k28"])
-        p_q = ease_out_cubic(max(0.0, min(1.0, (lt - 2.4) / 0.6)))
+        p_q = ease_out_cubic(max(0.0, min(1.0, (lt - t_call) / 0.55)))
         if p_q > 0.01:
-            ty = int(1155 + (1.0 - p_q) * 50)
-            draw_rounded(d, (76, ty, 1004, ty + 180), 22, C_PAPER + (248,), outline=C_AMBER, width=3)
-            draw_c_text(d, 540, ty + 24, "KẾT LUẬN DÒNG TIỀN:", fonts["b24"], (95, 86, 72))
+            ty = int(1180 + (1.0 - p_q) * 50)
+            draw_rounded(d, (76, ty, 1004, ty + 190), 22, C_PAPER, outline=acc, width=3)
+            draw_c_text(d, 540, ty + 24, "KẾT LUẬN TRỌNG TÂM:", fonts["b24"], (95, 86, 72))
             for li, ln in enumerate(wrap_text_px(d, note, fonts["k32"], 860, 2)):
-                draw_c_text(d, 540, ty + 66 + li * 46, ln, fonts["k32"], C_INK if li == 0 else C_RED)
+                draw_c_text(d, 540, ty + 68 + li * 46, ln, fonts["k32"], C_INK if li == 0 else C_RED)
         return fr
 
-    # 7. TWO PILLAR CARDS + CENTERPIECE PROP
+    # 7. TWO PILLAR CARDS + MATCHED SCENE PHOTO HEADER
     if tpl == "two_cards":
-        paste_centered(fr, prop_im, 540, 535, scale=0.78)
+        vis = _scene_photo(948, 390)
+        if vis is not None:
+            _paste_rounded_media(fr, vis, (66, 355, 1014, 745), radius=26, border_col=acc, border_w=3)
+        else:
+            paste_centered(fr, prop_im, 540, 535, scale=0.78)
         if hero_stat:
-            tag = make_tilted_tag(hero_stat[:26], (220, 38, 38), C_WHITE, 28, -4)
-            paste_centered(fr, tag, 540, 742, scale=0.88)
-        cols = [C_AMBER, C_CYAN]
+            tag = make_tilted_tag(hero_stat[:26], (220, 38, 38), C_WHITE, 28, -3)
+            paste_centered(fr, tag, 540, 748, scale=0.88)
+        cols = [acc, acc2]
         for idx, it in enumerate(items[:2]):
-            cp = ease_out_back(max(0.0, min(1.0, (lt - 0.8 - idx * 1.4) / 0.50)))
+            cp = _it_pop(idx, 0.45)
             if cp <= 0.01:
                 continue
-            x0, yo = 66 + idx * 490, int((1.0 - cp) * 65)
+            x0, yo = 66 + idx * 490, int((1.0 - cp) * 60)
             col = cols[idx % 2]
-            draw_rounded(d, (x0, 810 + yo, x0 + 458, 1295 + yo), 26, (14, 22, 36, 246), outline=col, width=3)
-            draw_rounded(d, (x0 + 28, 840 + yo, x0 + 235, 886 + yo), 10, col)
-            draw_c_text(d, x0 + 131, 848 + yo, f"ĐIỂM 0{idx+1}", fonts["k28"], C_BG_DEEP)
-            d.text((x0 + 28, 916 + yo), _sanitize_text(str(it.get("value", ""))).upper()[:15], font=fonts["k40"], fill=col)
-            d.line([(x0 + 28, 984 + yo), (x0 + 430, 984 + yo)], fill=(54, 72, 100, 180), width=2)
-            for li, ln in enumerate(wrap_text_px(d, str(it.get("label", "")) + " " + str(it.get("sub", "")), fonts["b26"], 402, 5)):
-                d.text((x0 + 28, 1008 + yo + li * 44), ln, font=fonts["b26"], fill=(224, 234, 246))
+            draw_rounded(d, (x0, 818 + yo, x0 + 458, 1365 + yo), 26, card_bg, outline=col, width=3)
+            draw_rounded(d, (x0 + 28, 848 + yo, x0 + 235, 894 + yo), 10, col)
+            draw_c_text(d, x0 + 131, 856 + yo, f"ĐIỂM 0{idx+1}", fonts["k28"], C_BG_DEEP)
+            d.text((x0 + 28, 924 + yo), _sanitize_text(str(it.get("value", ""))).upper()[:15], font=fonts["k40"], fill=col if not is_light else C_INK)
+            d.line([(x0 + 28, 992 + yo), (x0 + 430, 992 + yo)], fill=card_border, width=2)
+            for li, ln in enumerate(wrap_text_px(d, str(it.get("label", "")) + " " + str(it.get("sub", "")), fonts["b26"], 402, 6)):
+                d.text((x0 + 28, 1016 + yo + li * 44), ln, font=fonts["b26"], fill=fg_main)
         return fr
 
     # 8. STRESS METER + 3 OPPORTUNITY CARDS
     if tpl == "stress_meter":
         yo = int((1.0 - ease_out_back(min(1.0, lt / 0.55))) * 55)
-        draw_rounded(d, (66, 355 + yo, 1014, 940 + yo), 28, C_PAPER + (250,), outline=C_AMBER, width=4)
+        draw_rounded(d, (66, 355 + yo, 1014, 940 + yo), 28, C_PAPER if not is_light else (255, 253, 248), outline=acc, width=4)
         d.text((108, 392 + yo), _sanitize_text(sc.get("kicker") or "PHÉP THỬ THỰC TẾ").upper()[:36], font=fonts["b26"], fill=(96, 86, 72))
-        d.line([(108, 438 + yo), (972, 438 + yo)], fill=(202, 190, 170, 255), width=2)
+        d.line([(108, 438 + yo), (972, 438 + yo)], fill=(202, 190, 170), width=2)
         it0 = items[0] if len(items) > 0 else {"label": "HIỆN TẠI", "value": "15%", "weight": 0.22}
         it1 = items[1] if len(items) > 1 else {"label": "MỤC TIÊU", "value": "100%", "weight": 0.92}
-        p_b1 = ease_out_cubic(max(0.0, min(1.0, (lt - 0.4) / 1.0)))
-        p_b2 = ease_out_cubic(max(0.0, min(1.0, (lt - 1.6) / 1.2)))
-        for bi, (it, col, pb, by) in enumerate([(it0, C_RED, p_b1, 468), (it1, C_AMBER, p_b2, 616)]):
+        p_b1 = _it_prog(0, 0.80)
+        p_b2 = _it_prog(1, 0.85)
+        for bi, (it, col, pb, by) in enumerate([(it0, C_RED, p_b1, 468), (it1, acc, p_b2, 616)]):
             d.text((108, by + yo), _sanitize_text(str(it.get("label", ""))).upper()[:30], font=fonts["b24"], fill=C_INK)
             val = _sanitize_text(str(it.get("value", ""))).upper()[:14]
             d.text((972 - d.textlength(val, font=fonts["k36"]), by - 6 + yo), val, font=fonts["k36"], fill=col if bi == 0 else C_BG_DEEP)
-            draw_rounded(d, (108, by + 46 + yo, 972, by + 110 + yo), 14, (218, 208, 192, 255))
+            draw_rounded(d, (108, by + 46 + yo, 972, by + 110 + yo), 14, (218, 208, 192))
             frac = max(0.14, min(1.0, float(it.get("weight", 0.25 if bi == 0 else 0.9))))
             draw_rounded(d, (108, by + 46 + yo, 108 + max(24, int(864 * frac * pb)), by + 110 + yo), 14, col)
-        draw_rounded(d, (108, 774 + yo, 972, 896 + yo), 16, (14, 22, 36, 245))
-        draw_c_text(d, 540, 796 + yo, hero_stat[:32], fonts["k30"], C_AMBER)
+        draw_rounded(d, (108, 774 + yo, 972, 896 + yo), 16, (14, 22, 36))
+        draw_c_text(d, 540, 796 + yo, hero_stat[:32], fonts["k30"], acc)
         draw_c_text(d, 540, 844 + yo, note[:46], fonts["b24"], C_WHITE)
 
         tracks = items[2:5] if len(items) >= 5 else [{"label": "BƯỚC 01", "value": "ĐỌC DÒNG TIỀN"}, {"label": "BƯỚC 02", "value": "GIỮ THANH KHOẢN"}, {"label": "BƯỚC 03", "value": "TĂNG THU NHẬP"}]
-        tcols = [C_AMBER, C_CYAN, C_MINT]
+        tcols = [acc, acc2, C_MINT]
         for i, tr in enumerate(tracks[:3]):
-            tp = ease_out_back(max(0.0, min(1.0, (lt - 3.2 - i * 0.35) / 0.45)))
+            tp = ease_out_back(max(0.0, min(1.0, (lt - t_call - i * 0.30) / 0.42)))
             if tp <= 0.01:
                 continue
-            px0, py0 = 66 + i * 324, int(1015 + (1.0 - tp) * 55)
+            px0, py0 = 66 + i * 324, int(1025 + (1.0 - tp) * 55)
             col = tcols[i % 3]
-            draw_rounded(d, (px0, py0, px0 + 300, py0 + 210), 22, (14, 22, 36, 244), outline=col, width=3)
-            draw_c_text(d, px0 + 150, py0 + 34, f"MŨI NHỌN 0{i+1}", fonts["b22"], (170, 188, 214))
+            draw_rounded(d, (px0, py0, px0 + 300, py0 + 230), 22, card_bg, outline=col, width=3)
+            draw_c_text(d, px0 + 150, py0 + 36, f"MŨI NHỌN 0{i+1}", fonts["b22"], fg_sub)
             for li, ln in enumerate(wrap_text_px(d, str(tr.get("value") or tr.get("label", "")).upper(), fonts["k30"], 260, 2)):
-                draw_c_text(d, px0 + 150, py0 + 86 + li * 44, ln, fonts["k30"], col if li == 0 else C_WHITE)
+                draw_c_text(d, px0 + 150, py0 + 92 + li * 46, ln, fonts["k30"], col if (li == 0 and not is_light) else fg_main)
         return fr
 
-    # 9. CROSSROADS 2-SIDE DEBATE CTA
-    paste_centered(fr, props_cache["signpost"], 540, 925, scale=0.86)
+    # 9. CROSSROADS 2-SIDE DEBATE CTA + MATCHED SCENE PHOTO
+    vis = _scene_photo(948, 360)
+    if vis is not None:
+        _paste_rounded_media(fr, vis, (66, 825, 1014, 1185), radius=26, border_col=acc, border_w=3)
+    else:
+        paste_centered(fr, props_cache["signpost"], 540, 965, scale=0.82)
     side1 = items[0] if len(items) > 0 else {"label": "CHỌN AN TOÀN", "sub": "Giữ tiền chờ cơ hội"}
     side2 = items[1] if len(items) > 1 else {"label": "CHỌN TẤN CÔNG", "sub": "Chớp thời cơ đi trước"}
-    p_l = ease_out_back(max(0.0, min(1.0, (lt - 0.4) / 0.5)))
-    p_r = ease_out_back(max(0.0, min(1.0, (lt - 1.8) / 0.5)))
+    p_l = _it_pop(0, 0.45)
+    p_r = _it_pop(1, 0.45)
     if p_l > 0.01:
-        lx = int(56 - (1.0 - p_l) * 140)
-        draw_rounded(d, (lx, 395, lx + 465, 655), 24, (16, 25, 40, 244), outline=C_AMBER, width=3)
-        draw_rounded(d, (lx + 24, 420, lx + 170, 466), 10, C_AMBER)
-        draw_c_text(d, lx + 97, 428, "PHE 1", fonts["k28"], C_BG_DEEP)
-        d.text((lx + 24, 488), _sanitize_text(str(side1.get("label", ""))).upper()[:18], font=fonts["k32"], fill=C_WHITE)
+        lx = int(56 - (1.0 - p_l) * 120)
+        draw_rounded(d, (lx, 380, lx + 465, 650), 24, card_bg, outline=acc, width=3)
+        draw_rounded(d, (lx + 24, 404, lx + 170, 450), 10, acc)
+        draw_c_text(d, lx + 97, 412, "PHE 1", fonts["k28"], C_BG_DEEP)
+        d.text((lx + 24, 474), _sanitize_text(str(side1.get("label", ""))).upper()[:18], font=fonts["k32"], fill=fg_main)
         for li, ln in enumerate(wrap_text_px(d, str(side1.get("sub", "")), fonts["b24"], 415, 2)):
-            d.text((lx + 24, 544 + li * 36), ln, font=fonts["b24"], fill=(195, 210, 230))
+            d.text((lx + 24, 532 + li * 36), ln, font=fonts["b24"], fill=fg_sub)
     if p_r > 0.01:
-        rx = int(558 + (1.0 - p_r) * 140)
-        draw_rounded(d, (rx, 515, rx + 465, 775), 24, (16, 25, 40, 244), outline=C_CYAN, width=3)
-        draw_rounded(d, (rx + 24, 540, rx + 170, 586), 10, C_CYAN)
-        draw_c_text(d, rx + 97, 548, "PHE 2", fonts["k28"], C_BG_DEEP)
-        d.text((rx + 24, 608), _sanitize_text(str(side2.get("label", ""))).upper()[:18], font=fonts["k32"], fill=C_WHITE)
+        rx = int(558 + (1.0 - p_r) * 120)
+        draw_rounded(d, (rx, 465, rx + 465, 735), 24, card_bg, outline=acc2, width=3)
+        draw_rounded(d, (rx + 24, 489, rx + 170, 535), 10, acc2)
+        draw_c_text(d, rx + 97, 497, "PHE 2", fonts["k28"], C_BG_DEEP)
+        d.text((rx + 24, 559), _sanitize_text(str(side2.get("label", ""))).upper()[:18], font=fonts["k32"], fill=fg_main)
         for li, ln in enumerate(wrap_text_px(d, str(side2.get("sub", "")), fonts["b24"], 415, 2)):
-            d.text((rx + 24, 664 + li * 36), ln, font=fonts["b24"], fill=(195, 210, 230))
-    draw_rounded(d, (96, 1215, 984, 1345), 22, C_AMBER + (245,))
-    draw_c_text(d, 540, 1236, "BÌNH LUẬN LỰA CHỌN CỦA BẠN BÊN DƯỚI", fonts["k30"], C_BG_DEEP)
-    draw_c_text(d, 540, 1282, note[:46] or "FOLLOW KÊNH ĐỂ XEM PHẦN TIẾP THEO", fonts["b24"], (26, 36, 52))
+            d.text((rx + 24, 617 + li * 36), ln, font=fonts["b24"], fill=fg_sub)
+    draw_rounded(d, (66, 1245, 1014, 1385), 24, acc)
+    draw_c_text(d, 540, 1268, "BÌNH LUẬN LỰA CHỌN CỦA BẠN BÊN DƯỚI", fonts["k30"], C_BG_DEEP)
+    draw_c_text(d, 540, 1318, note[:46] or "THEO DÕI KÊNH ĐỂ XEM PHẦN TIẾP THEO", fonts["b24"], (26, 36, 52))
     return fr
 
 
@@ -1604,26 +2257,37 @@ def render_hosovimo_episode(
             on_progress(p, msg)
 
     try:
-        prog(6, "Tải bản đồ vệ tinh Esri thật...")
+        scenes = episode.get("scenes") or []
+        assert len(scenes) >= 3, "Cần tối thiểu 3 cảnh để dựng video."
+        edit_style = _resolve_edit_style(episode)
+        uses_satellite = any((s.get("template") == "satellite_broll") for s in scenes)
+
+        sat_img: Optional[Image.Image] = None
         loc_key = episode.get("location_preset") or "hanoi_center"
         loc_cfg = dict(LOCATION_PRESETS.get(loc_key, LOCATION_PRESETS["hanoi_center"]))
-        has_custom_loc = bool(episode.get("custom_lat") and episode.get("custom_lon"))
-        if has_custom_loc:
-            loc_cfg["lat"] = float(episode["custom_lat"])
-            loc_cfg["lon"] = float(episode["custom_lon"])
-        sat_jpg = fetch_esri_satellite(loc_cfg["lat"], loc_cfg["lon"], work_dir / "sat.jpg", cache_key=None if has_custom_loc else loc_key)
-        sat_img: Optional[Image.Image] = Image.open(sat_jpg).convert("RGB")
+        if uses_satellite:
+            prog(6, "Tải bản đồ vệ tinh Esri thật...")
+            has_custom_loc = bool(episode.get("custom_lat") and episode.get("custom_lon"))
+            if has_custom_loc:
+                loc_cfg["lat"] = float(episode["custom_lat"])
+                loc_cfg["lon"] = float(episode["custom_lon"])
+            sat_jpg = fetch_esri_satellite(loc_cfg["lat"], loc_cfg["lon"], work_dir / "sat.jpg", cache_key=None if has_custom_loc else loc_key)
+            sat_img = Image.open(sat_jpg).convert("RGB")
 
-        prog(12, f"Tải & tách khung B-roll HD Pixabay ({broll_fps} FPS)...")
-        broll_paths = fetch_pixabay_broll_frames(episode.get("broll_query") or "city skyline aerial", work_dir, fps_out=broll_fps, max_sec=5.5)
+        prog(12, f"Tìm & tải ảnh/B-roll HD khớp từng cảnh ({len(scenes)} cảnh)...")
+        fallback_q = episode.get("broll_query") or "modern city business technology"
+        scene_media_list = fetch_scene_visual_media(scenes, fallback_q, work_dir, broll_fps=broll_fps)
+        broll_paths: List[Path] = []
+        for sm in scene_media_list:
+            if sm.get("kind") == "video" and sm.get("frames"):
+                broll_paths = sm["frames"]
+                break
 
         voice_key = episode.get("voice_key") or "north_male"
         v_catalog = get_voice_catalog()
         v_meta = v_catalog.get(voice_key, v_catalog["north_male"])
-        scenes = episode.get("scenes") or []
-        assert len(scenes) >= 3, "Cần tối thiểu 3 cảnh để dựng video."
 
-        prog(20, f"Thu âm 1-shot đồng nhất giọng {v_meta['label']}...")
+        prog(22, f"Thu âm 1-shot đồng nhất giọng {v_meta['label']}...")
         full_narration = " ".join(str(s.get("narration", "")).strip() for s in scenes if str(s.get("narration", "")).strip())
         vo_full = work_dir / "vo_full.wav"
         tts_provider = _synth_full_voiceover(full_narration, vo_full, voice_key=voice_key)
@@ -1633,31 +2297,65 @@ def render_hosovimo_episode(
             full_audio = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
         vo_dur = len(full_audio) / float(SR)
 
-        prog(34, "Đồng bộ nhịp thở giọng đọc & chia khung cảnh...")
+        prog(34, "Đồng bộ nhịp lời đọc với hình ảnh & điểm nhấn từng cảnh...")
         all_words, scene_windows = _align_episode_words_and_scenes(scenes, full_audio, vo_dur)
         total_dur = max(vo_dur + 0.8, scene_windows[-1][1] + 0.7)
         scene_windows[-1] = (scene_windows[-1][0], total_dur)
-        sub_chunks = build_subtitle_chunks(all_words, max_words=6)
 
-        prog(42, "Tạo ảnh bìa 9:16 & trộn nhạc nền + SFX chuẩn phát sóng...")
-        render_cover_thumbnail(episode, out_thumb)
+        # Compute per-scene exact spoken beat timestamps so visuals appear right when spoken
+        scene_beats: List[Dict[str, Any]] = []
+        for si, (sc, (w0, w1)) in enumerate(zip(scenes, scene_windows)):
+            sc_words = [w for w in all_words if (w0 - 0.05) <= w["start"] < (w1 + 0.05)]
+            scene_beats.append(_compute_scene_beat_times(sc, w1 - w0, sc_words, w0))
 
-        sfx_events: List[Tuple[float, str, float]] = [(0.05, "radar_ping", 0.55), (2.35, "whip", 0.68), (2.42, "boom", 0.54)]
+        prog(42, "Tạo ảnh bìa 9:16 & trộn nhạc nền + SFX theo phong cách dựng...")
+        cover_hero: Optional[Image.Image] = None
+        for sm in scene_media_list:
+            if sm.get("photo") is not None:
+                cover_hero = sm["photo"]
+                break
+            if sm.get("frames"):
+                try:
+                    with Image.open(sm["frames"][0]) as im0:
+                        cover_hero = im0.convert("RGB")
+                    break
+                except Exception:
+                    pass
+        render_cover_thumbnail(episode, out_thumb, hero_photo=cover_hero)
+
+        sfx_events: List[Tuple[float, str, float]] = []
+        if uses_satellite:
+            sfx_events.extend([(0.05, "radar_ping", 0.45), (2.25, "whip", 0.55)])
+        elif edit_style in ("kinetic_bold", "intel_dossier"):
+            sfx_events.append((0.05, "boom", 0.42))
+        else:
+            sfx_events.append((0.08, "pop", 0.30))
+        default_trans = {
+            "editorial_magazine": "slide_up",
+            "cinematic_broll": "fade",
+            "kinetic_bold": "zoom_in",
+            "intel_dossier": "whip",
+            "clean_minimal": "fade",
+        }.get(edit_style, "fade")
         for si in range(1, len(scene_windows)):
             st = scene_windows[si][0]
-            sfx_events.append((max(0.0, st - 0.04), "whip", 0.65))
-            if si % 2 == 0:
-                sfx_events.append((st + 0.25, "pop", 0.45))
+            tr = str(scenes[si].get("transition") or default_trans).lower()
+            if tr == "whip":
+                sfx_events.append((max(0.0, st - 0.04), "whip", 0.52))
+            elif tr in ("zoom_in", "slide_left", "slide_up"):
+                sfx_events.append((max(0.0, st - 0.03), "pop", 0.32))
+            elif tr == "fade" and si % 2 == 0:
+                sfx_events.append((st + 0.12, "pop", 0.24))
         master_wav = work_dir / "master.wav"
         _mix_master_audio(full_audio, sfx_events, total_dur, master_wav, work_dir)
         del full_audio
 
         out_w, out_h = 720, 1280
-        prog(48, f"Dựng khung hình mượt HD 720×1280 ({grid_fps}Hz → {out_fps} FPS)...")
+        prog(48, f"Dựng khung hình mượt không phụ đề ({edit_style} · {out_fps} FPS)...")
         fonts = _load_fonts()
         theme = _get_theme(episode)
         frame_style = episode.get("frame_style") or "tiktok_frame"
-        base_canvas = build_midnight_radar_canvas(theme)
+        base_canvas = build_edit_style_canvas(edit_style, theme)
         needed_props = {"compass", "vault", "signpost"}
         for sc in scenes:
             if sc.get("prop"):
@@ -1665,24 +2363,17 @@ def render_hosovimo_episode(
             if sc.get("prop2"):
                 needed_props.add(sc["prop2"])
         props_cache = {pid: load_sticker_prop(pid, 500) for pid in needed_props}
-        broll_cache: Dict[str, Any] = {"idx": -1, "img": None}
+        broll_cache: Dict[str, Any] = {"key": "", "idx": -1, "img": None}
         brand = episode.get("brand_name") or ""
-
-        def _active_sub_state(t_now: float) -> Tuple[int, int]:
-            for ci, ch in enumerate(sub_chunks):
-                if ch["start"] <= t_now <= ch["end"]:
-                    for wi, w in enumerate(ch["words"]):
-                        if w["start"] - 0.04 <= t_now <= w["end"] + 0.08:
-                            return ci, wi
-                    return ci, -1
-            return -1, -1
 
         step_dt = 1.0 / grid_fps
         total_steps = max(1, int(round(total_dur * grid_fps)))
-        trans_dur = 0.24
+        trans_dur = 0.28
         last_pct = 48
         last_key: Optional[Tuple[Any, ...]] = None
-        settled_scene: Dict[str, Any] = {"idx": -1, "img": None}
+        prev_scene_end: Optional[Image.Image] = None
+        last_rendered_scene_idx = -1
+        last_raw_frame: Optional[Image.Image] = None
         concat_entries: List[List[Any]] = []
         frame_count = 0
         _PASTE_CACHE.clear()
@@ -1696,49 +2387,61 @@ def render_hosovimo_episode(
                     break
             w0, w1 = scene_windows[s_idx]
             lt = gt - w0
+            sc_dur = max(1.0, w1 - w0)
             sc = scenes[s_idx]
+            sc_media = scene_media_list[s_idx] if s_idx < len(scene_media_list) else None
+            sc_beats = scene_beats[s_idx] if s_idx < len(scene_beats) else None
 
-            # Free Scene-1 satellite/B-roll memory once we move past Scene 1
-            if s_idx > 0 and (sat_img is not None or broll_cache.get("img") is not None):
-                sat_img = None
-                broll_cache["img"] = None
-                broll_cache["idx"] = -1
+            if s_idx != last_rendered_scene_idx:
+                if last_raw_frame is not None:
+                    prev_scene_end = last_raw_frame
+                last_rendered_scene_idx = s_idx
+                # Free earlier scene photo memory once passed
+                if s_idx > 1 and (s_idx - 2) < len(scene_media_list):
+                    scene_media_list[s_idx - 2]["photo"] = None
+                if s_idx > 0 and sat_img is not None:
+                    sat_img = None
 
-            tpl = sc.get("template") or "dossier_card"
-            sub_st = _active_sub_state(gt)
-            settle_t = 999.0 if tpl == "satellite_broll" else (3.0 if tpl == "balance_scale" else 2.6)
-            is_dynamic = (s_idx > 0 and lt < trans_dur) or lt < settle_t
-            if is_dynamic:
-                frame_key: Tuple[Any, ...] = (s_idx, fi, sub_st)
+            tpl = sc.get("template") or "split_visual"
+            trans_type = str(sc.get("transition") or default_trans).lower()
+            in_trans = s_idx > 0 and lt < trans_dur and trans_type != "cut"
+            is_video_scene = bool(sc_media and sc_media.get("kind") == "video") or tpl == "satellite_broll"
+            # Check if within 0.65s of any spoken beat reveal in this scene
+            beat_ts = (sc_beats.get("items", []) + [sc_beats.get("hero", 0.2), sc_beats.get("callout", 2.0)]) if sc_beats else []
+            near_beat = any(-0.05 <= (lt - bt) <= 0.72 for bt in beat_ts) or lt < 0.75
+
+            if in_trans or is_video_scene or near_beat:
+                frame_key: Tuple[Any, ...] = (s_idx, fi)
+            elif sc_media and sc_media.get("kind") == "photo":
+                # Smooth Ken Burns drift on photo scenes (~6 updates/sec)
+                kb_bucket = int(lt * min(6, max(4, grid_fps // 2)))
+                frame_key = (s_idx, "kb", kb_bucket)
             else:
-                # Settled hold tail: crisp word highlight + 1.0s progress bar tick
-                hold_sub = sub_st if out_fps >= 60 else (sub_st[0], sub_st[1] // 2 if sub_st[1] >= 0 else -1)
-                frame_key = (s_idx, "hold", hold_sub, int(gt))
+                frame_key = (s_idx, "hold", int(gt * 2))
 
             if last_key is not None and frame_key == last_key and concat_entries:
                 concat_entries[-1][1] += step_dt
             else:
-                if not is_dynamic and settled_scene["idx"] == s_idx and settled_scene["img"] is not None:
-                    fr = settled_scene["img"].copy()
-                else:
-                    fr = render_single_scene_frame(
-                        sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
-                        broll_cache=broll_cache, broll_fps=broll_fps,
-                    )
-                    if s_idx > 0 and lt < trans_dur:
-                        tp = lt / trans_dur
-                        fr = apply_whip_blur(fr, int(round((1.0 - tp) * 24)), rgb_split=int((1.0 - tp) * 7))
-                    elif not is_dynamic:
-                        settled_scene["idx"] = s_idx
-                        settled_scene["img"] = fr.copy()
+                fr = render_single_scene_frame(
+                    sc, lt, base_canvas, sat_img, broll_paths, props_cache, fonts, loc_cfg,
+                    broll_cache=broll_cache, broll_fps=broll_fps,
+                    edit_style=edit_style, theme=theme, scene_media=sc_media,
+                    scene_dur=sc_dur, beats=sc_beats, scene_idx=s_idx,
+                )
+                last_raw_frame = fr.copy()
+                if in_trans:
+                    fr = _apply_scene_transition(prev_scene_end, fr, trans_type, lt / trans_dur)
 
-                _draw_broadcast_chrome(fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "", s_idx + 1, len(scenes), gt, total_dur, fonts, theme=theme, frame_style=frame_style)
-                _draw_safe_subtitle(fr, sub_chunks, gt, fonts["b34"], accent=theme["accent"])
+                _draw_broadcast_chrome(
+                    fr, brand, sc.get("kicker") or f"CẢNH {s_idx+1}", sc.get("source") or "",
+                    s_idx + 1, len(scenes), gt, total_dur, fonts,
+                    theme=theme, frame_style=frame_style, edit_style=edit_style,
+                )
                 small = fr.resize((out_w, out_h), Image.Resampling.BILINEAR)
                 if small.mode != "RGB":
                     small = small.convert("RGB")
                 f_path = work_dir / f"kf_{frame_count:04d}.jpg"
-                small.save(f_path, format="JPEG", quality=84)
+                small.save(f_path, format="JPEG", quality=85)
                 concat_entries.append([f_path, step_dt])
                 frame_count += 1
                 last_key = frame_key
@@ -1752,7 +2455,8 @@ def render_hosovimo_episode(
                 last_pct = pct
                 prog(pct, f"Đang dựng hình {frame_count} khung chính ({pct}%)...")
 
-        settled_scene["img"] = None
+        prev_scene_end = None
+        last_raw_frame = None
         _PASTE_CACHE.clear()
         gc.collect()
 
@@ -2332,10 +3036,12 @@ def generate_hosovimo_script(
     theme_id: str = "amber_night",
     frame_style: str = "tiktok_frame",
     style_profile: Optional[Dict[str, Any]] = None,
+    edit_style: str = "auto",
 ) -> Dict[str, Any]:
-    """Generate a sharp 9-scene broadcast documentary video script from any prompt + optional pinned/reference style."""
+    """Generate a bespoke, per-video directed 9-scene script with matched per-scene visuals and voice-sync cues."""
     prop_ids = [p["id"] for p in PROP_CATALOG]
     tpl_ids = [t["id"] for t in TEMPLATE_CATALOG]
+    edit_style_ids = sorted(VALID_EDIT_STYLES)
 
     ref_info = reference_style
     if style_profile:
@@ -2380,33 +3086,58 @@ def generate_hosovimo_script(
 
     channel_line = f'cho kênh "{brand_name}"' if brand_name.strip() else "đa năng (KHÔNG tự bịa tên kênh cố định)"
     voice_note = "giọng nữ miền Bắc truyền cảm, gãy gọn" if voice_key == "north_female" else "giọng nam miền Bắc ấm áp, sắc bén"
+    edit_dir_hint = (
+        f'Người dùng đã chọn phong cách dựng: "{edit_style}". Hãy dựng toàn bộ bố cục & nhịp chuyển cảnh đúng chất "{edit_style}".'
+        if edit_style in VALID_EDIT_STYLES
+        else (
+            f"TỰ CHỌN 1 `edit_style` phù hợp NHẤT với bản chất chủ đề này trong {edit_style_ids} — TUYỆT ĐỐI KHÔNG rập khuôn 1 kiểu duy nhất cho mọi video:\n"
+            '  * "editorial_magazine": Phóng sự tạp chí nền sáng Vox/Economist (rất hợp tâm lý, xã hội, đời sống, giáo dục, nhân khẩu học).\n'
+            '  * "cinematic_broll": Điện ảnh toàn màn hình B-roll/ảnh thực tế + số liệu nổi tinh gọn (rất hợp câu chuyện hiện trường, văn hóa, thương hiệu, con người).\n'
+            '  * "kinetic_bold": Đồ họa tương phản mạnh, chữ lớn, nhịp cắt dứt khoát (rất hợp tranh luận nóng, cú lật nhận thức, xu hướng giới trẻ, kinh doanh).\n'
+            '  * "intel_dossier": Hồ sơ phân tích dữ liệu nền tối chuyên sâu (chỉ dùng cho tài chính vĩ mô, địa chính trị, bán dẫn, điều tra thị trường).\n'
+            '  * "clean_minimal": Tối giản hiện đại thoáng mắt (rất hợp khoa học, sức khỏe, năng suất, giải thích cơ chế).'
+        )
+    )
 
-    prompt = f"""Bạn là biên kịch & đạo diễn video ngắn TikTok/Shorts/Reels chuyên nghiệp {channel_line}, chuyên dựng dạng đồ họa dữ liệu & kể chuyện cuốn hút (nhịp sắc bén, hiện đại, rõ số liệu, không sáo rỗng).
+    prompt = f"""Bạn là Tổng đạo diễn hình ảnh & biên kịch video ngắn TikTok/Shorts/Reels chuyên nghiệp {channel_line}.
+Video KHÔNG có phụ đề chạy dưới đáy — toàn bộ sức hút đến từ HÌNH ẢNH/B-ROLL KHỚP TỪNG CÂU LỜI ĐỌC và ĐỒ HỌA CHỮ/SỐ LIỆU XUẤT HIỆN ĐÚNG NHỊP NÓI.
 {ref_block}
-NHIỆM VỤ: Từ ý tưởng/prompt của người dùng dưới đây, viết kịch bản HOÀN CHỈNH gồm ĐÚNG 9 CẢNH (tổng 300–355 từ tiếng Việt, ~75–85 giây đọc bằng {voice_note}) trả về DUY NHẤT JSON hợp lệ (không bọc ```json).
+NHIỆM VỤ: Từ ý tưởng/prompt dưới đây, đạo diễn và viết kịch bản ĐÚNG 9 CẢNH (tổng 290–345 từ tiếng Việt, ~72–85 giây đọc bằng {voice_note}), trả về DUY NHẤT JSON hợp lệ (không bọc ```json).
 
 Ý TƯỞNG / PROMPT NGƯỜI DÙNG NHẬP:
 {topic}
 
-QUY TẮC BẮT BUỘC:
-- Bám sát 100% chủ đề và số liệu người dùng đưa; tuyệt đối KHÔNG tự bịa số liệu ảo và KHÔNG nhắc tới tên kênh nào khác ngoài tên người dùng nhập (nếu người dùng không nhập tên kênh thì không nhắc tên kênh trong lời đọc hay callout).
-- Cảnh 1 (template: "satellite_broll"): Vào thẳng cú sốc/nghịch lý/câu hỏi đắt giá ngay câu đầu tiên. TUYỆT ĐỐI KHÔNG nhắc "từ vệ tinh", "từ trên cao", "nhìn vào màn hình".
-- Đảo đều các template trong danh sách {tpl_ids}: Cảnh 1 dùng "satellite_broll", Cảnh 9 dùng "crossroads_cta", Cảnh 2–8 dùng đa dạng (dossier_card, bar_comparison, trend_crash_chart, donut_metrics, balance_scale, two_cards, stress_meter) — KHÔNG để 2 cảnh liên tiếp trùng template.
-- KHÔNG dùng ký tự mũi tên "→" hay emoji trong chữ hiển thị (viết "95% CÒN 34%" hoặc "8-13%").
-- Lời đọc ("narration") viết rõ chữ/số để giọng đọc tiếng Việt phát âm tự nhiên (ví dụ "191 triệu", "8,4 đến 9,1 phần trăm"), mỗi cảnh 28–42 từ.
-- Chọn "prop" và "prop2" chỉ từ danh sách: {prop_ids}.
+QUY TẮC ĐẠO DIỄN BẮT BUỘC (CHỐNG RẬP KHUÔN 1 FORM HÀNG LOẠT):
+1. {edit_dir_hint}
+2. BỐ CỤC LINH HOẠT THEO TỪNG CẢNH (TUYỆT ĐỐI KHÔNG FIX CỨNG CẢNH 1 = satellite_broll hay CẢNH 9 = crossroads_cta):
+   - Chọn `template` trong {tpl_ids} sao cho KHỚP NHẤT với nội dung cảnh đó:
+     * Mở đầu: ưu tiên `cinematic_hero`, `quote_punch`, hoặc `stat_spotlight` (chỉ dùng `satellite_broll` nếu cảnh 1 thực sự nói về 1 thành phố/địa danh cụ thể!).
+     * Phân tích & dẫn chứng: xoay vòng sáng tạo giữa `split_visual`, `timeline_steps`, `bar_comparison`, `trend_crash_chart`, `donut_metrics`, `dossier_card`, `two_cards`, `stat_spotlight`, `stress_meter`, `balance_scale`.
+     * Cảnh 9 (kết): chọn `quote_punch`, `cinematic_hero`, hoặc `crossroads_cta` tùy mạch truyện (chỉ dùng `crossroads_cta` khi thực sự có 2 phe tranh luận).
+   - KHÔNG để 2 cảnh liên tiếp trùng `template`.
+3. KHỚP HÌNH ẢNH VỚI LỜI ĐỌC 100%:
+   - MỖI CẢNH bắt buộc có `visual_query` (2–4 từ khóa tiếng Anh cụ thể, sát nghĩa đen hình ảnh câu lời đọc đó đang mô tả để tải đúng ảnh/video Pixabay; ví dụ: lời nói về tài xế giao hàng mưa đêm -> `"delivery scooter night rain"`, lời nói về người cao tuổi tiết kiệm -> `"elderly hands coins savings"`, lời nói về thức khuya lướt điện thoại -> `"person smartphone bed night"`).
+   - MỖI CẢNH chọn `visual_type`: `"video"` (cho 3–4 cảnh giàu chuyển động/mở đầu/cao trào) hoặc `"photo"` (cho 5–6 cảnh phân tích/số liệu).
+   - MỖI CẢNH chọn `transition` phù hợp nhịp cảm xúc: `"fade"`, `"slide_up"`, `"slide_left"`, `"zoom_in"`, `"cut"`, hoặc `"whip"`.
+   - MỖI MỤC trong `items` bắt buộc có `cue` là 2–4 từ TRÍCH NGUYÊN VĂN từ `narration` của cảnh đó (nơi người đọc nhắc tới đúng số liệu/ý đó) để hệ thống bật đồ họa KHỚP CHÍNH XÁC TỚI TỪNG GIÂY LỜI ĐỌC!
+4. CHẤT LƯỢNG NỘI DUNG:
+   - Bám sát 100% chủ đề và số liệu người dùng đưa; tuyệt đối KHÔNG tự bịa số liệu ảo và KHÔNG nhắc tên kênh lạ.
+   - KHÔNG dùng ký tự mũi tên "→" hay emoji trong chữ hiển thị.
+   - `narration` viết tự nhiên dễ đọc tiếng Việt (28–40 từ/cảnh).
+   - Chọn `prop` và `prop2` trong {prop_ids} làm dự phòng.
 
 SCHEMA JSON CHÍNH XÁC:
 {{
   "title": "Tiêu đề ngắn gọn sắc bén của video",
-  "broll_query": "3-5 English keywords for Pixabay B-roll matching this exact topic",
+  "edit_style": "cinematic_broll | editorial_magazine | kinetic_bold | intel_dossier | clean_minimal",
+  "broll_query": "3-4 English keywords fallback matching topic",
   "palette": {{
     "bg_dark": "#0B1018 (màu nền tối sâu sang trọng phù hợp chủ đề)",
-    "accent": "#F5A623 (màu nhấn sáng nổi bật phù hợp chủ đề & phong cách)",
+    "accent": "#F5A623 (màu nhấn nổi bật phù hợp chủ đề & phong cách)",
     "accent2": "#22D3EE (màu nhấn phụ hài hòa tương phản tốt)"
   }},
   "tiktok_caption": "Caption TikTok ngắn cuốn + 5 hashtag phù hợp chủ đề",
-  "pinned_comment": "Câu hỏi tranh luận 2 phe để ghim đầu bình luận",
+  "pinned_comment": "Câu hỏi gợi thảo luận tự nhiên để ghim đầu bình luận",
   "cover": {{
     "line1": "DÒNG CHÍNH NỔI BẬT (TỐI ĐA 4 TỪ)",
     "line2": "DÒNG PHỤ CÓ SỐ LIỆU/Ý CHÍNH (TỐI ĐA 6 TỪ)",
@@ -2417,28 +3148,39 @@ SCHEMA JSON CHÍNH XÁC:
   "scenes": [
     {{
       "id": 1,
-      "template": "satellite_broll",
+      "template": "cinematic_hero",
+      "visual_query": "2-4 literal English visual keywords matching this scene's narration",
+      "visual_type": "video hoặc photo",
+      "transition": "fade | slide_up | slide_left | zoom_in | cut | whip",
       "kicker": "NHÃN NGẮN 2-4 TỪ",
       "headline1": "TIÊU ĐỀ DÒNG 1 (TỐI ĐA 5 TỪ)",
       "headline2": "TIÊU ĐỀ DÒNG 2 (TỐI ĐA 5 TỪ)",
       "hero_stat": "CON SỐ HOẶC ĐIỂM NHẤN CHÍNH",
+      "hero_cue": "2-4 từ trích nguyên văn từ narration khi nhắc hero_stat",
       "callout": "Câu chốt ngắn 1 dòng (tối đa 10 từ)",
       "source": "Nguồn số liệu ngắn gọn (để trống nếu không cần)",
       "prop": "prop_id",
       "prop2": "prop_id_2",
       "items": [
-        {{"label": "Nhãn 1", "value": "Số 1", "sub": "Mô tả ngắn", "weight": 0.85}},
-        {{"label": "Nhãn 2", "value": "Số 2", "sub": "Mô tả ngắn", "weight": 0.60}},
-        {{"label": "Nhãn 3", "value": "Số 3", "sub": "Mô tả ngắn", "weight": 0.40}}
+        {{"label": "Nhãn 1", "value": "Số/Ý 1", "sub": "Mô tả ngắn", "weight": 0.85, "cue": "2-4 từ trích từ narration"}},
+        {{"label": "Nhãn 2", "value": "Số/Ý 2", "sub": "Mô tả ngắn", "weight": 0.60, "cue": "2-4 từ trích từ narration"}},
+        {{"label": "Nhãn 3", "value": "Số/Ý 3", "sub": "Mô tả ngắn", "weight": 0.40, "cue": "2-4 từ trích từ narration"}}
       ],
-      "narration": "Lời đọc tiếng Việt tự nhiên cho cảnh này (28-42 từ)."
+      "narration": "Lời đọc tiếng Việt tự nhiên cho cảnh này (28-40 từ)."
     }}
   ]
 }}"""
 
-    parsed = _call_gemini_json(prompt, temperature=0.45, timeout=65)
+    parsed = _call_gemini_json(prompt, temperature=0.55, timeout=65)
     if not isinstance(parsed.get("scenes"), list) or len(parsed["scenes"]) < 3:
         raise RuntimeError("Gemini trả về kịch bản không đủ số cảnh.")
+    ai_edit_style = str(parsed.get("edit_style") or "").strip().lower()
+    if edit_style in VALID_EDIT_STYLES:
+        parsed["edit_style"] = edit_style
+    elif ai_edit_style in VALID_EDIT_STYLES:
+        parsed["edit_style"] = ai_edit_style
+    else:
+        parsed["edit_style"] = "cinematic_broll"
     parsed["brand_name"] = brand_name.strip()
     parsed["episode_code"] = ""
     parsed["location_preset"] = location_preset

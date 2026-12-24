@@ -39,15 +39,20 @@ interface SceneItem {
   value: string;
   sub?: string;
   weight?: number;
+  cue?: string;
 }
 
 interface StudioScene {
   id: number;
   template: string;
+  visual_query?: string;
+  visual_type?: string;
+  transition?: string;
   kicker: string;
   headline1: string;
   headline2: string;
   hero_stat: string;
+  hero_cue?: string;
   callout: string;
   source: string;
   prop: string;
@@ -134,6 +139,7 @@ interface StudioEpisode {
   style_profile_name?: string;
   voice_key: string;
   frame_style: string;
+  edit_style?: string;
   fps?: number;
   tiktok_caption: string;
   pinned_comment: string;
@@ -167,6 +173,7 @@ interface StudioMeta {
   voices: Array<{ id: string; label: string; desc: string; preview_url: string }>;
   themes: Array<{ id: string; label: string; hex: string }>;
   frame_styles: Array<{ id: string; label: string; desc: string }>;
+  edit_styles?: Array<{ id: string; label: string; desc: string }>;
   locations: Array<{ id: string; label: string }>;
   props: Array<{ id: string; label: string }>;
   templates: Array<{ id: string; label: string }>;
@@ -831,9 +838,16 @@ export default function UniversalVideoStudioPage() {
     { id: "north_female", label: "Nữ Miền Bắc (Hà Nội)", desc: "Trong trẻo, rõ chữ, truyền cảm", preview_url: "/api/v1/hosovimo/voice-preview/north_female" },
   ];
   const frameStyles = meta?.frame_styles || [
-    { id: "tiktok_frame", label: "Khung TikTok chuẩn", desc: "Viền mảnh + thanh tiêu đề + phụ đề an toàn" },
-    { id: "minimal_clean", label: "Tối giản (không viền)", desc: "Chỉ giữ tiến độ + phụ đề" },
+    { id: "tiktok_frame", label: "Khung TikTok chuẩn", desc: "Viền mảnh + thanh tiêu đề trên · không phụ đề" },
+    { id: "minimal_clean", label: "Tối giản (không viền)", desc: "Toàn khung sạch sẽ, chỉ giữ tiến độ · không phụ đề" },
   ];
+  const editStyles = (meta?.edit_styles || [
+    { id: "cinematic_broll", label: "Điện Ảnh B-roll · Toàn màn hình", desc: "" },
+    { id: "editorial_magazine", label: "Tạp Chí Sáng · Phóng sự Vox", desc: "" },
+    { id: "kinetic_bold", label: "Đồ Họa Tương Phản · Nhịp cắt mạnh", desc: "" },
+    { id: "intel_dossier", label: "Hồ Sơ Phân Tích · Dữ liệu sâu", desc: "" },
+    { id: "clean_minimal", label: "Tối Giản Hiện Đại · Tinh gọn", desc: "" },
+  ]).filter((es) => es.id !== "auto");
   const fpsOptions = [
     { value: 30, label: "30 FPS · Tiêu chuẩn", desc: "Mượt ổn định, xuất nhanh" },
     { value: 60, label: "60 FPS · Mượt TikTok", desc: "Chuyển động sắc nét (Khuyên dùng)" },
@@ -1856,7 +1870,7 @@ export default function UniversalVideoStudioPage() {
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="block text-[11px] text-slate-400 mb-1">Kiểu đồ họa</label>
+                              <label className="block text-[11px] text-slate-400 mb-1">Bố cục cảnh</label>
                               <select
                                 value={sc.template}
                                 onChange={(e) => updateScene(idx, { template: e.target.value })}
@@ -1868,16 +1882,13 @@ export default function UniversalVideoStudioPage() {
                               </select>
                             </div>
                             <div>
-                              <label className="block text-[11px] text-slate-400 mb-1">Đạo cụ minh họa</label>
-                              <select
-                                value={sc.prop}
-                                onChange={(e) => updateScene(idx, { prop: e.target.value })}
-                                className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2.5 py-1.5 text-xs text-white"
-                              >
-                                {(meta?.props || []).map((p) => (
-                                  <option key={p.id} value={p.id}>{p.label}</option>
-                                ))}
-                              </select>
+                              <label className="block text-[11px] text-slate-400 mb-1">Hình ảnh / B-roll khớp cảnh (EN)</label>
+                              <input
+                                value={sc.visual_query || ""}
+                                onChange={(e) => updateScene(idx, { visual_query: e.target.value })}
+                                placeholder="vd: office worker coffee night"
+                                className="w-full rounded-lg bg-[#0B1018] border border-slate-700 px-2.5 py-1.5 text-xs text-cyan-200"
+                              />
                             </div>
                           </div>
                         </div>
@@ -1958,6 +1969,24 @@ export default function UniversalVideoStudioPage() {
                       </div>
                     </div>
                   )}
+                </div>
+
+                {/* Per-video Edit Direction (AI Director) */}
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Phong cách dựng riêng cho video này (không phụ đề)</label>
+                  <select
+                    value={activeEp.edit_style || "cinematic_broll"}
+                    onChange={(e) => {
+                      const updated = { ...activeEp, edit_style: e.target.value };
+                      setActiveEp(updated);
+                      handleRefreshThumb(updated);
+                    }}
+                    className="w-full rounded-lg bg-[#0B1018] border border-cyan-500/40 px-2.5 py-1.5 text-xs text-cyan-200 font-medium"
+                  >
+                    {editStyles.map((es) => (
+                      <option key={es.id} value={es.id}>{es.label}</option>
+                    ))}
+                  </select>
                 </div>
 
                 {/* Quick Voice / Theme / Frame Switch right before Render */}

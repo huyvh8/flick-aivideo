@@ -367,3 +367,80 @@ def test_episode_update_preview_thumb_and_render_endpoints(tmp_path):
         # 4. Cleanup DELETE endpoints
         assert client.delete(f"/api/v1/hosovimo/episodes/{ep_id}").status_code == 200
         assert client.delete(f"/api/v1/hosovimo/styles/{st_id}").status_code == 200
+
+
+def test_adaptive_edit_styles_beat_sync_and_no_subtitles():
+    import inspect
+    from PIL import Image
+    from app.services import hosovimo_engine as eng
+
+    # 1. Verify zero burned-in subtitles in render_hosovimo_episode
+    render_src = inspect.getsource(eng.render_hosovimo_episode)
+    assert "_draw_safe_subtitle" not in render_src
+
+    # 2. Verify all 5 edit styles produce distinct canvases (editorial_magazine is light!)
+    c_mag = eng.build_edit_style_canvas("editorial_magazine")
+    c_cin = eng.build_edit_style_canvas("cinematic_broll")
+    c_kin = eng.build_edit_style_canvas("kinetic_bold")
+    c_min = eng.build_edit_style_canvas("clean_minimal")
+    c_dos = eng.build_edit_style_canvas("intel_dossier")
+    assert c_mag.getpixel((540, 960))[0] > 220  # Warm light editorial paper
+    assert c_cin.getpixel((540, 960))[0] < 40   # Deep cinema dark
+    assert c_min.size == (eng.W, eng.H) and c_kin.size == (eng.W, eng.H) and c_dos.size == (eng.W, eng.H)
+
+    # 3. Verify spoken-word beat sync aligns item reveals to narration timestamps
+    sc = {
+        "template": "split_visual",
+        "headline1": "BẪY AN SINH",
+        "headline2": "KHÔNG LƯƠNG HƯU",
+        "hero_stat": "1,2 TRIỆU",
+        "callout": "Cần bảo hiểm xã hội",
+        "items": [
+            {"label": "THU NHẬP NGÀY", "value": "1,2 TRIỆU", "sub": "Chạy 12 tiếng", "cue": "1,2 triệu"},
+            {"label": "KHẤU HAO XE", "value": "35%", "sub": "Xăng và sửa xe", "cue": "khấu hao"},
+            {"label": "LƯƠNG HƯU", "value": "0 ĐỒNG", "sub": "Không đóng BHXH", "cue": "lương hưu"},
+        ],
+    }
+    words = [
+        {"text": "Mỗi", "start": 10.0, "end": 10.3},
+        {"text": "ngày", "start": 10.3, "end": 10.6},
+        {"text": "kiếm", "start": 10.6, "end": 11.0},
+        {"text": "1,2", "start": 13.6, "end": 14.0},
+        {"text": "triệu", "start": 14.0, "end": 14.4},
+        {"text": "nhưng", "start": 15.0, "end": 15.3},
+        {"text": "khấu", "start": 16.0, "end": 16.4},
+        {"text": "hao", "start": 16.4, "end": 16.8},
+        {"text": "và", "start": 17.0, "end": 17.2},
+        {"text": "lương", "start": 18.2, "end": 18.6},
+        {"text": "hưu", "start": 18.6, "end": 19.0},
+    ]
+    beats = eng._compute_scene_beat_times(sc, 10.0, words, 10.0)
+    assert 3.2 <= beats["items"][0] <= 3.7  # Synced to "1,2 triệu" at lt=3.6s!
+    assert 5.6 <= beats["items"][1] <= 6.2  # Synced to "khấu hao" at lt=6.0s!
+    assert 7.8 <= beats["items"][2] <= 8.5  # Synced to "lương hưu" at lt=8.2s!
+
+    # 4. Smoke-render all 5 new visual-first templates + all 6 transitions with real photo
+    fonts = eng._load_fonts()
+    props = {"compass": eng.load_sticker_prop("compass", 300), "vault": eng.load_sticker_prop("vault", 300), "signpost": eng.load_sticker_prop("signpost", 300)}
+    fake_photo = Image.new("RGB", (900, 1200), (45, 90, 140))
+    sc_media = {"kind": "photo", "photo": fake_photo, "frames": []}
+    prev_fr = None
+    for idx, (tpl, es) in enumerate([
+        ("cinematic_hero", "cinematic_broll"),
+        ("split_visual", "editorial_magazine"),
+        ("stat_spotlight", "kinetic_bold"),
+        ("timeline_steps", "clean_minimal"),
+        ("quote_punch", "intel_dossier"),
+    ]):
+        sc_t = dict(sc, template=tpl)
+        base = eng.build_edit_style_canvas(es)
+        fr = eng.render_single_scene_frame(
+            sc_t, 5.0, base, None, [], props, fonts, eng.LOCATION_PRESETS["hanoi_center"],
+            edit_style=es, scene_media=sc_media, scene_dur=10.0, beats=beats, scene_idx=idx,
+        )
+        assert fr.size == (eng.W, eng.H)
+        if prev_fr is not None:
+            for tr in ("fade", "slide_up", "slide_left", "zoom_in", "whip", "cut"):
+                out = eng._apply_scene_transition(prev_fr, fr, tr, 0.5)
+                assert out.size == (eng.W, eng.H)
+        prev_fr = fr
