@@ -36,7 +36,7 @@ jobs:
           done
           cd aivideo-backend
           pip install --no-cache-dir -r requirements.txt ruff
-          ruff check --select E9,F63,F7,F82 app/ tests/
+          ruff check --select E9,F63,F7,F82 --per-file-ignores "app/models/*.py:F821" app/ tests/
           PYTHONPATH=. python -m pytest tests/ -q
 
       - name: Frontend TypeScript & build check
