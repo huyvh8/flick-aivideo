@@ -8,6 +8,7 @@ Supports:
 """
 
 import json
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -40,6 +41,7 @@ from app.services.hosovimo_engine import (
 router = APIRouter()
 EPISODES_DIR = STORAGE_ROOT / "hosovimo_episodes"
 STYLES_FILE = STORAGE_ROOT / "hosovimo_styles.json"
+_STYLE_LOCK = threading.Lock()
 
 
 def _load_styles() -> List[Dict[str, Any]]:
@@ -61,7 +63,7 @@ def _load_styles() -> List[Dict[str, Any]]:
 def _save_styles(styles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     STYLES_FILE.parent.mkdir(parents=True, exist_ok=True)
     ordered = sorted(styles, key=lambda s: (bool(s.get("is_default")), int(s.get("updated_at") or 0)), reverse=True)
-    tmp = STYLES_FILE.with_suffix(".tmp")
+    tmp = STYLES_FILE.with_name(f"{STYLES_FILE.stem}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_text(json.dumps({"styles": ordered}, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(STYLES_FILE)
     return ordered
@@ -150,7 +152,7 @@ def _save_episode(ep: Dict[str, Any]) -> Dict[str, Any]:
     EPISODES_DIR.mkdir(parents=True, exist_ok=True)
     ep["updated_at"] = int(time.time())
     p = _ep_path(ep["id"])
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f"{p.stem}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_text(json.dumps(ep, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(p)
     return ep
@@ -259,7 +261,7 @@ class RenderRequest(BaseModel):
 
 
 @router.get("/meta")
-async def get_studio_meta():
+def get_studio_meta():
     voices = []
     for k, v in get_voice_catalog().items():
         voices.append({
@@ -284,7 +286,7 @@ async def get_studio_meta():
 
 
 @router.get("/voice-preview/{voice_key}")
-async def get_voice_preview(voice_key: str):
+def get_voice_preview(voice_key: str):
     v = get_voice_catalog().get(voice_key)
     if not v:
         raise HTTPException(status_code=404, detail="Không tìm thấy giọng đọc.")
@@ -295,11 +297,12 @@ async def get_voice_preview(voice_key: str):
 
 
 @router.post("/analyze-reference")
-async def analyze_reference(req: AnalyzeReferenceRequest):
+def analyze_reference(req: AnalyzeReferenceRequest):
     try:
         res = analyze_reference_url(req.url)
         if req.auto_save:
-            res["saved_style"] = _upsert_style_from_analysis(res, name=req.name, make_default=True)
+            with _STYLE_LOCK:
+                res["saved_style"] = _upsert_style_from_analysis(res, name=req.name, make_default=True)
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -308,87 +311,97 @@ async def analyze_reference(req: AnalyzeReferenceRequest):
 
 
 @router.get("/styles")
-async def list_styles():
-    return {"styles": _load_styles()}
+def list_styles():
+    with _STYLE_LOCK:
+        return {"styles": _load_styles()}
 
 
 @router.post("/styles")
-async def create_style(req: StyleProfilePayload):
-    styles = _load_styles()
-    now = int(time.time())
-    voice_k = req.voice_key if req.voice_key in ("north_male", "north_female") else "north_male"
-    theme_k = req.theme_id if req.theme_id in THEME_CATALOG else "amber_night"
-    frame_k = req.frame_style if req.frame_style in ("tiktok_frame", "minimal_clean") else "tiktok_frame"
-    loc_k = req.location_preset if req.location_preset in LOCATION_PRESETS else "hanoi_center"
-    item = {
-        "id": f"st_{uuid.uuid4().hex[:8]}",
-        "name": req.name.strip(),
-        "is_default": bool(req.is_default),
-        "source_url": req.source_url.strip(),
-        "platform": req.platform.strip() or "custom",
-        "author": req.author.strip(),
-        "title": req.title.strip(),
-        "summary": req.summary.strip(),
-        "hook_style": req.hook_style.strip(),
-        "pacing": req.pacing.strip(),
-        "tone": req.tone.strip(),
-        "custom_instructions": req.custom_instructions.strip(),
-        "voice_key": voice_k,
-        "theme_id": theme_k,
-        "frame_style": frame_k,
-        "default_fps": int(req.default_fps or 60),
-        "brand_name": req.brand_name.strip(),
-        "location_preset": loc_k,
-        "suggested_broll_query": "",
-        "idea_bank": [],
-        "created_at": now,
-        "updated_at": now,
-    }
-    if item["is_default"] or not any(s.get("is_default") for s in styles):
-        for s in styles:
-            s["is_default"] = False
-        item["is_default"] = True
-    styles.insert(0, item)
-    _save_styles(styles[:30])
-    return item
+def create_style(req: StyleProfilePayload):
+    with _STYLE_LOCK:
+        styles = _load_styles()
+        now = int(time.time())
+        voice_k = req.voice_key if req.voice_key in ("north_male", "north_female") else "north_male"
+        theme_k = req.theme_id if req.theme_id in THEME_CATALOG else "amber_night"
+        frame_k = req.frame_style if req.frame_style in ("tiktok_frame", "minimal_clean") else "tiktok_frame"
+        loc_k = req.location_preset if req.location_preset in LOCATION_PRESETS else "hanoi_center"
+        item = {
+            "id": f"st_{uuid.uuid4().hex[:8]}",
+            "name": req.name.strip(),
+            "is_default": bool(req.is_default),
+            "source_url": req.source_url.strip(),
+            "platform": req.platform.strip() or "custom",
+            "author": req.author.strip(),
+            "title": req.title.strip(),
+            "summary": req.summary.strip(),
+            "hook_style": req.hook_style.strip(),
+            "pacing": req.pacing.strip(),
+            "tone": req.tone.strip(),
+            "custom_instructions": req.custom_instructions.strip(),
+            "voice_key": voice_k,
+            "theme_id": theme_k,
+            "frame_style": frame_k,
+            "default_fps": int(req.default_fps or 60),
+            "brand_name": req.brand_name.strip(),
+            "location_preset": loc_k,
+            "suggested_broll_query": "",
+            "idea_bank": [],
+            "created_at": now,
+            "updated_at": now,
+        }
+        if item["is_default"] or not any(s.get("is_default") for s in styles):
+            for s in styles:
+                s["is_default"] = False
+            item["is_default"] = True
+        styles.insert(0, item)
+        _save_styles(styles[:30])
+        return item
 
 
 @router.put("/styles/{style_id}")
-async def update_style(style_id: str, req: StyleUpdatePayload):
-    styles = _load_styles()
-    target = next((s for s in styles if s.get("id") == style_id), None)
-    if not target:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
-    patch = req.model_dump(exclude_none=True)
-    if "voice_key" in patch and patch["voice_key"] not in ("north_male", "north_female"):
-        patch.pop("voice_key")
-    if "theme_id" in patch and patch["theme_id"] not in THEME_CATALOG:
-        patch.pop("theme_id")
-    if "frame_style" in patch and patch["frame_style"] not in ("tiktok_frame", "minimal_clean"):
-        patch.pop("frame_style")
-    if "location_preset" in patch and patch["location_preset"] not in LOCATION_PRESETS:
-        patch.pop("location_preset")
-    if patch.get("is_default") is True:
-        for s in styles:
-            s["is_default"] = False
-    for k, v in patch.items():
-        target[k] = v.strip() if isinstance(v, str) else v
-    target["updated_at"] = int(time.time())
-    _save_styles(styles)
-    return target
+def update_style(style_id: str, req: StyleUpdatePayload):
+    with _STYLE_LOCK:
+        styles = _load_styles()
+        target = next((s for s in styles if s.get("id") == style_id), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+        patch = req.model_dump(exclude_none=True)
+        if "voice_key" in patch and patch["voice_key"] not in ("north_male", "north_female"):
+            patch.pop("voice_key")
+        if "theme_id" in patch and patch["theme_id"] not in THEME_CATALOG:
+            patch.pop("theme_id")
+        if "frame_style" in patch and patch["frame_style"] not in ("tiktok_frame", "minimal_clean"):
+            patch.pop("frame_style")
+        if "location_preset" in patch and patch["location_preset"] not in LOCATION_PRESETS:
+            patch.pop("location_preset")
+        if patch.get("is_default") is True:
+            for s in styles:
+                s["is_default"] = False
+        for k, v in patch.items():
+            target[k] = v.strip() if isinstance(v, str) else v
+        target["updated_at"] = int(time.time())
+        _save_styles(styles)
+        return target
 
 
 @router.post("/styles/{style_id}/refine")
-async def refine_style(style_id: str, req: StyleRefineRequest):
-    styles = _load_styles()
-    idx = next((i for i, s in enumerate(styles) if s.get("id") == style_id), None)
-    if idx is None:
+def refine_style(style_id: str, req: StyleRefineRequest):
+    with _STYLE_LOCK:
+        cur = next((s for s in _load_styles() if s.get("id") == style_id), None)
+    if cur is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
-    refined = refine_style_profile(styles[idx], req.feedback)
-    refined["updated_at"] = int(time.time())
-    styles[idx] = refined
-    _save_styles(styles)
-    return refined
+    refined = refine_style_profile(cur, req.feedback)
+    with _STYLE_LOCK:
+        styles = _load_styles()
+        idx = next((i for i, s in enumerate(styles) if s.get("id") == style_id), None)
+        if idx is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+        # Preserve any idea_bank updates that happened while Gemini was running
+        refined["idea_bank"] = styles[idx].get("idea_bank", [])
+        refined["updated_at"] = int(time.time())
+        styles[idx] = refined
+        _save_styles(styles)
+        return refined
 
 
 def _collect_existing_topic_texts(style: Dict[str, Any]) -> List[str]:
@@ -415,36 +428,36 @@ def _collect_existing_topic_texts(style: Dict[str, Any]) -> List[str]:
 
 def _mark_matching_ideas_used(style_id: str, ep_id: str, ep_title: str, ep_topic: str, source_idea_id: Optional[str] = None) -> None:
     """Automatically mark the chosen or semantically overlapping fresh idea as 'used' so it never reappears."""
-    styles = _load_styles()
-    target = next((s for s in styles if s.get("id") == style_id), None)
-    if not target:
-        return
-    bank = target.get("idea_bank") or []
-    changed = False
-    now = int(time.time())
-    ep_sig = [f"{ep_title} {ep_topic[:200]}"]
-    for idea in bank:
-        if not isinstance(idea, dict) or idea.get("status") != "fresh":
-            continue
-        is_exact = bool(source_idea_id and idea.get("id") == source_idea_id)
-        is_overlap = is_duplicate_idea(str(idea.get("title") or ""), str(idea.get("viral_hook") or ""), ep_sig)
-        if is_exact or is_overlap:
-            idea["status"] = "used"
-            idea["episode_id"] = ep_id
-            idea["used_at"] = now
-            changed = True
-    if changed:
-        target["updated_at"] = now
-        _save_styles(styles)
+    with _STYLE_LOCK:
+        styles = _load_styles()
+        target = next((s for s in styles if s.get("id") == style_id), None)
+        if not target:
+            return
+        bank = target.get("idea_bank") or []
+        changed = False
+        now = int(time.time())
+        ep_sig = [f"{ep_title} {ep_topic[:200]}"]
+        for idea in bank:
+            if not isinstance(idea, dict) or idea.get("status") != "fresh":
+                continue
+            is_exact = bool(source_idea_id and idea.get("id") == source_idea_id)
+            is_overlap = is_duplicate_idea(str(idea.get("title") or ""), str(idea.get("viral_hook") or ""), ep_sig)
+            if is_exact or is_overlap:
+                idea["status"] = "used"
+                idea["episode_id"] = ep_id
+                idea["used_at"] = now
+                changed = True
+        if changed:
+            target["updated_at"] = now
+            _save_styles(styles)
 
 
 @router.post("/styles/{style_id}/ideas/generate")
-async def generate_ideas_for_style(style_id: str, req: StyleIdeasGenerateRequest = StyleIdeasGenerateRequest()):
-    styles = _load_styles()
-    idx = next((i for i, s in enumerate(styles) if s.get("id") == style_id), None)
-    if idx is None:
+def generate_ideas_for_style(style_id: str, req: StyleIdeasGenerateRequest = StyleIdeasGenerateRequest()):
+    with _STYLE_LOCK:
+        style = next((s for s in _load_styles() if s.get("id") == style_id), None)
+    if style is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
-    style = styles[idx]
     existing_texts = _collect_existing_topic_texts(style)
     try:
         new_ideas, grounded = generate_style_ideas(
@@ -456,51 +469,58 @@ async def generate_ideas_for_style(style_id: str, req: StyleIdeasGenerateRequest
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
-    bank = list(style.get("idea_bank") or [])
-    # Prepend fresh ideas; keep up to 90 entries (preserving used/dismissed history for permanent dedup!)
-    merged = new_ideas + bank
-    fresh_items = [x for x in merged if x.get("status") == "fresh"][:30]
-    history_items = [x for x in merged if x.get("status") != "fresh"][:60]
-    style["idea_bank"] = fresh_items + history_items
-    style["updated_at"] = int(time.time())
-    styles[idx] = style
-    _save_styles(styles)
-    return {"style": style, "added": new_ideas, "grounded": grounded}
+    with _STYLE_LOCK:
+        styles = _load_styles()
+        idx = next((i for i, s in enumerate(styles) if s.get("id") == style_id), None)
+        if idx is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+        cur_style = styles[idx]
+        bank = list(cur_style.get("idea_bank") or [])
+        merged = new_ideas + bank
+        fresh_items = [x for x in merged if x.get("status") == "fresh"][:30]
+        history_items = [x for x in merged if x.get("status") != "fresh"][:60]
+        cur_style["idea_bank"] = fresh_items + history_items
+        cur_style["updated_at"] = int(time.time())
+        styles[idx] = cur_style
+        _save_styles(styles)
+        return {"style": cur_style, "added": new_ideas, "grounded": grounded}
 
 
 @router.post("/styles/{style_id}/ideas/{idea_id}/status")
-async def update_style_idea_status(style_id: str, idea_id: str, req: StyleIdeaStatusRequest):
-    styles = _load_styles()
-    target = next((s for s in styles if s.get("id") == style_id), None)
-    if not target:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
-    idea = next((x for x in (target.get("idea_bank") or []) if isinstance(x, dict) and x.get("id") == idea_id), None)
-    if not idea:
-        raise HTTPException(status_code=404, detail="Không tìm thấy ý tưởng này.")
-    idea["status"] = req.status
-    if req.episode_id is not None:
-        idea["episode_id"] = req.episode_id
-    if req.status == "used":
-        idea["used_at"] = int(time.time())
-    target["updated_at"] = int(time.time())
-    _save_styles(styles)
-    return {"style": target, "idea": idea}
+def update_style_idea_status(style_id: str, idea_id: str, req: StyleIdeaStatusRequest):
+    with _STYLE_LOCK:
+        styles = _load_styles()
+        target = next((s for s in styles if s.get("id") == style_id), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+        idea = next((x for x in (target.get("idea_bank") or []) if isinstance(x, dict) and x.get("id") == idea_id), None)
+        if not idea:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ý tưởng này.")
+        idea["status"] = req.status
+        if req.episode_id is not None:
+            idea["episode_id"] = req.episode_id
+        if req.status == "used":
+            idea["used_at"] = int(time.time())
+        target["updated_at"] = int(time.time())
+        _save_styles(styles)
+        return {"style": target, "idea": idea}
 
 
 @router.delete("/styles/{style_id}")
-async def delete_style(style_id: str):
-    styles = _load_styles()
-    remaining = [s for s in styles if s.get("id") != style_id]
-    if len(remaining) == len(styles):
-        raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
-    if remaining and not any(s.get("is_default") for s in remaining):
-        remaining[0]["is_default"] = True
-    _save_styles(remaining)
-    return {"deleted": style_id, "styles": _load_styles()}
+def delete_style(style_id: str):
+    with _STYLE_LOCK:
+        styles = _load_styles()
+        remaining = [s for s in styles if s.get("id") != style_id]
+        if len(remaining) == len(styles):
+            raise HTTPException(status_code=404, detail="Không tìm thấy phong cách đã lưu.")
+        if remaining and not any(s.get("is_default") for s in remaining):
+            remaining[0]["is_default"] = True
+        _save_styles(remaining)
+        return {"deleted": style_id, "styles": _load_styles()}
 
 
 @router.get("/episodes")
-async def list_episodes():
+def list_episodes():
     EPISODES_DIR.mkdir(parents=True, exist_ok=True)
     items: List[Dict[str, Any]] = []
     for p in EPISODES_DIR.glob("*.json"):
@@ -531,7 +551,7 @@ async def list_episodes():
 
 
 @router.post("/generate-script")
-async def create_script(req: GenerateScriptRequest):
+def create_script(req: GenerateScriptRequest):
     style_prof = _find_style(req.style_profile_id) if req.style_profile_id else None
     resolved_voice = req.voice_key or (style_prof.get("voice_key") if style_prof else None) or "north_male"
     resolved_theme = req.theme_id or (style_prof.get("theme_id") if style_prof else None) or "amber_night"
@@ -590,12 +610,12 @@ async def create_script(req: GenerateScriptRequest):
 
 
 @router.get("/episodes/{ep_id}")
-async def get_episode(ep_id: str):
+def get_episode(ep_id: str):
     return _load_episode(ep_id)
 
 
 @router.put("/episodes/{ep_id}")
-async def update_episode(ep_id: str, payload: Dict[str, Any]):
+def update_episode(ep_id: str, payload: Dict[str, Any]):
     ep = _load_episode(ep_id)
     allowed = (
         "title", "brand_name", "episode_code", "location_preset",
@@ -610,7 +630,7 @@ async def update_episode(ep_id: str, payload: Dict[str, Any]):
 
 
 @router.post("/episodes/{ep_id}/preview-thumb")
-async def preview_thumb(ep_id: str):
+def preview_thumb(ep_id: str):
     ep = _load_episode(ep_id)
     thumb_path = STORAGE_ROOT / f"hsvm_{ep_id}_thumb.jpg"
     render_cover_thumbnail(ep, thumb_path)
@@ -619,10 +639,13 @@ async def preview_thumb(ep_id: str):
 
 
 @router.post("/episodes/{ep_id}/render")
-async def start_render(ep_id: str, req: RenderRequest = RenderRequest()):
+def start_render(ep_id: str, req: RenderRequest = RenderRequest()):
     ep = _load_episode(ep_id)
+    if len(ep.get("scenes") or []) < 3:
+        raise HTTPException(status_code=400, detail="Cần tối thiểu 3 cảnh hợp lệ để xuất video.")
     if ep.get("status") == "RENDERING" and not req.force:
         return ep
+    ep["fps"] = int(req.fps)
     ep["status"] = "RENDERING"
     ep["progress"] = 3
     ep["step_message"] = "Đã đưa vào hàng đợi dựng video..."
@@ -633,7 +656,7 @@ async def start_render(ep_id: str, req: RenderRequest = RenderRequest()):
 
 
 @router.delete("/episodes/{ep_id}")
-async def delete_episode(ep_id: str):
+def delete_episode(ep_id: str):
     p = _ep_path(ep_id)
     if p.exists():
         p.unlink()

@@ -180,6 +180,46 @@ interface StudioMeta {
   }>;
 }
 
+async function apiJson<T = any>(url: string, init: RequestInit | undefined, fallbackErr: string): Promise<T> {
+  const res = await fetch(url, init);
+  if (res.status === 401) {
+    if (typeof window !== "undefined") {
+      window.location.href = "/_auth/login";
+    }
+    throw new Error("Phiên đăng nhập đã hết hạn — đang chuyển sang trang đăng nhập.");
+  }
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  let data: any = null;
+  if (ct.includes("application/json")) {
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+  } else {
+    const txt = await res.text().catch(() => "");
+    try {
+      data = txt ? JSON.parse(txt) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok && !data) {
+      throw new Error(`${fallbackErr} (HTTP ${res.status})`);
+    }
+  }
+  if (!res.ok) {
+    const detail = data?.detail;
+    const msg =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail) && detail[0]?.msg
+        ? String(detail[0].msg)
+        : `${fallbackErr} (HTTP ${res.status})`;
+    throw new Error(msg);
+  }
+  return data as T;
+}
+
 export default function UniversalVideoStudioPage() {
   const [meta, setMeta] = useState<StudioMeta | null>(null);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
@@ -224,6 +264,7 @@ export default function UniversalVideoStudioPage() {
   const [openSceneIdx, setOpenSceneIdx] = useState<number | null>(0);
   const [showTikTokOverlay, setShowTikTokOverlay] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isStartingRender, setIsStartingRender] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdatingThumb, setIsUpdatingThumb] = useState(false);
   const [thumbRetry, setThumbRetry] = useState(0);
@@ -350,13 +391,15 @@ export default function UniversalVideoStudioPage() {
     setErrorMsg(null);
     setIsAnalyzingRef(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/analyze-reference`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: clean, auto_save: true }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Không phân tích được link mẫu.");
+      const data = await apiJson<any>(
+        `${API_BASE_URL}/api/v1/hosovimo/analyze-reference`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: clean, auto_save: true }),
+        },
+        "Không phân tích được link mẫu."
+      );
       if (data.saved_style) {
         const saved: SavedStyleProfile = data.saved_style;
         await loadStyles(false);
@@ -377,27 +420,29 @@ export default function UniversalVideoStudioPage() {
     setErrorMsg(null);
     setIsSavingStyle(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: brandName.trim() || `Phong cách #${savedStyles.length + 1}`,
-          is_default: true,
-          source_url: referenceUrl.trim(),
-          summary: refAnalysis?.style_dna?.summary || "Phong cách kể chuyện phân tích sắc bén, số liệu rõ ràng, cắt cảnh nhanh 9 nhịp.",
-          hook_style: refAnalysis?.style_dna?.hook_style || "Mở thẳng vào con số gây sốc hoặc câu hỏi đắt giá trong 3 giây đầu",
-          pacing: refAnalysis?.style_dna?.pacing || "Nhanh, gãy gọn, mỗi cảnh 1 ý chính + con số nổi bật",
-          tone: refAnalysis?.style_dna?.tone || "Tự nhiên, sắc bén, gần gũi như người chia sẻ thật",
-          custom_instructions: "",
-          voice_key: voiceKey,
-          frame_style: frameStyle,
-          default_fps: fps,
-          brand_name: brandName.trim(),
-          location_preset: locationPreset,
-        }),
-      });
-      const created: SavedStyleProfile = await res.json();
-      if (!res.ok) throw new Error((created as any).detail || "Không tạo được phong cách.");
+      const created = await apiJson<SavedStyleProfile>(
+        `${API_BASE_URL}/api/v1/hosovimo/styles`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: brandName.trim() || `Phong cách #${savedStyles.length + 1}`,
+            is_default: true,
+            source_url: referenceUrl.trim(),
+            summary: refAnalysis?.style_dna?.summary || "Phong cách kể chuyện phân tích sắc bén, số liệu rõ ràng, cắt cảnh nhanh 9 nhịp.",
+            hook_style: refAnalysis?.style_dna?.hook_style || "Mở thẳng vào con số gây sốc hoặc câu hỏi đắt giá trong 3 giây đầu",
+            pacing: refAnalysis?.style_dna?.pacing || "Nhanh, gãy gọn, mỗi cảnh 1 ý chính + con số nổi bật",
+            tone: refAnalysis?.style_dna?.tone || "Tự nhiên, sắc bén, gần gũi như người chia sẻ thật",
+            custom_instructions: "",
+            voice_key: voiceKey,
+            frame_style: frameStyle,
+            default_fps: fps,
+            brand_name: brandName.trim(),
+            location_preset: locationPreset,
+          }),
+        },
+        "Không tạo được phong cách."
+      );
       await loadStyles(false);
       applyStyleToForm(created);
       setEditingStyle(created);
@@ -414,27 +459,29 @@ export default function UniversalVideoStudioPage() {
     setErrorMsg(null);
     setIsSavingStyle(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: editingStyle.name,
-          is_default: editingStyle.is_default,
-          source_url: editingStyle.source_url,
-          summary: editingStyle.summary,
-          hook_style: editingStyle.hook_style,
-          pacing: editingStyle.pacing,
-          tone: editingStyle.tone,
-          custom_instructions: editingStyle.custom_instructions,
-          voice_key: editingStyle.voice_key,
-          frame_style: editingStyle.frame_style,
-          default_fps: editingStyle.default_fps || 60,
-          brand_name: editingStyle.brand_name,
-          location_preset: editingStyle.location_preset,
-        }),
-      });
-      const updated: SavedStyleProfile = await res.json();
-      if (!res.ok) throw new Error((updated as any).detail || "Không lưu được phong cách.");
+      const updated = await apiJson<SavedStyleProfile>(
+        `${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: editingStyle.name,
+            is_default: editingStyle.is_default,
+            source_url: editingStyle.source_url,
+            summary: editingStyle.summary,
+            hook_style: editingStyle.hook_style,
+            pacing: editingStyle.pacing,
+            tone: editingStyle.tone,
+            custom_instructions: editingStyle.custom_instructions,
+            voice_key: editingStyle.voice_key,
+            frame_style: editingStyle.frame_style,
+            default_fps: editingStyle.default_fps || 60,
+            brand_name: editingStyle.brand_name,
+            location_preset: editingStyle.location_preset,
+          }),
+        },
+        "Không lưu được phong cách."
+      );
       await loadStyles(false);
       applyStyleToForm(updated);
       setEditingStyle(null);
@@ -451,31 +498,36 @@ export default function UniversalVideoStudioPage() {
     setErrorMsg(null);
     setIsRefiningStyle(true);
     try {
-      // Save any local manual tweaks first so AI refines on top of latest text
-      await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: editingStyle.name,
-          summary: editingStyle.summary,
-          hook_style: editingStyle.hook_style,
-          pacing: editingStyle.pacing,
-          tone: editingStyle.tone,
-          custom_instructions: editingStyle.custom_instructions,
-          voice_key: editingStyle.voice_key,
-          frame_style: editingStyle.frame_style,
-          default_fps: editingStyle.default_fps || 60,
-          brand_name: editingStyle.brand_name,
-          location_preset: editingStyle.location_preset,
-        }),
-      });
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}/refine`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ feedback: styleFeedback.trim() }),
-      });
-      const refined: SavedStyleProfile = await res.json();
-      if (!res.ok) throw new Error((refined as any).detail || "AI chưa cập nhật được phong cách.");
+      await apiJson(
+        `${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: editingStyle.name,
+            summary: editingStyle.summary,
+            hook_style: editingStyle.hook_style,
+            pacing: editingStyle.pacing,
+            tone: editingStyle.tone,
+            custom_instructions: editingStyle.custom_instructions,
+            voice_key: editingStyle.voice_key,
+            frame_style: editingStyle.frame_style,
+            default_fps: editingStyle.default_fps || 60,
+            brand_name: editingStyle.brand_name,
+            location_preset: editingStyle.location_preset,
+          }),
+        },
+        "Không lưu được chỉnh sửa tạm trước khi gọi AI."
+      );
+      const refined = await apiJson<SavedStyleProfile>(
+        `${API_BASE_URL}/api/v1/hosovimo/styles/${editingStyle.id}/refine`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ feedback: styleFeedback.trim() }),
+        },
+        "AI chưa cập nhật được phong cách."
+      );
       setStyleFeedback("");
       setEditingStyle(refined);
       await loadStyles(false);
@@ -489,42 +541,46 @@ export default function UniversalVideoStudioPage() {
   };
 
   const handleSetDefaultStyle = async (st: SavedStyleProfile) => {
+    setErrorMsg(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${st.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ is_default: true }),
-      });
-      if (res.ok) {
-        const updated: SavedStyleProfile = await res.json();
-        await loadStyles(false);
-        applyStyleToForm(updated);
-        flashStyleNotice(`Đã ghim "${updated.name}" làm phong cách mặc định!`);
-      }
-    } catch {
-      /* ignore */
+      const updated = await apiJson<SavedStyleProfile>(
+        `${API_BASE_URL}/api/v1/hosovimo/styles/${st.id}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ is_default: true }),
+        },
+        "Không ghim được phong cách mặc định."
+      );
+      await loadStyles(false);
+      applyStyleToForm(updated);
+      flashStyleNotice(`Đã ghim "${updated.name}" làm phong cách mặc định!`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi ghim mặc định.");
     }
   };
 
   const handleDeleteStyle = async (st: SavedStyleProfile) => {
+    setErrorMsg(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${st.id}`, { method: "DELETE" });
-      if (res.ok) {
-        const data = await res.json();
-        const nextList: SavedStyleProfile[] = data.styles || [];
-        setSavedStyles(nextList);
-        if (editingStyle?.id === st.id) setEditingStyle(null);
-        if (activeStyleId === st.id) {
-          if (nextList.length > 0) {
-            applyStyleToForm(nextList[0]);
-          } else {
-            setActiveStyleId(null);
-          }
+      const data = await apiJson<{ styles?: SavedStyleProfile[] }>(
+        `${API_BASE_URL}/api/v1/hosovimo/styles/${st.id}`,
+        { method: "DELETE" },
+        "Không xóa được phong cách."
+      );
+      const nextList: SavedStyleProfile[] = data.styles || [];
+      setSavedStyles(nextList);
+      if (editingStyle?.id === st.id) setEditingStyle(null);
+      if (activeStyleId === st.id) {
+        if (nextList.length > 0) {
+          applyStyleToForm(nextList[0]);
+        } else {
+          setActiveStyleId(null);
         }
-        flashStyleNotice(`Đã xóa phong cách "${st.name}".`);
       }
-    } catch {
-      /* ignore */
+      flashStyleNotice(`Đã xóa phong cách "${st.name}".`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi xóa phong cách.");
     }
   };
 
@@ -539,13 +595,15 @@ export default function UniversalVideoStudioPage() {
     setErrorMsg(null);
     setIsGeneratingIdeas(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/styles/${activeStyle.id}/ideas/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ count: 5, focus_area: ideaFocus.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Không nghiên cứu được ý tưởng mới.");
+      const data = await apiJson<any>(
+        `${API_BASE_URL}/api/v1/hosovimo/styles/${activeStyle.id}/ideas/generate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ count: 5, focus_area: ideaFocus.trim() }),
+        },
+        "Không nghiên cứu được ý tưởng mới."
+      );
       if (data.style) {
         setSavedStyles((prev) => prev.map((s) => (s.id === data.style.id ? data.style : s)));
       } else {
@@ -579,30 +637,29 @@ export default function UniversalVideoStudioPage() {
 
   const handleUpdateIdeaStatus = async (idea: StyleIdea, status: "dismissed" | "used" | "fresh") => {
     if (!activeStyle) return;
+    setErrorMsg(null);
     try {
-      const res = await fetch(
+      const data = await apiJson<{ style?: SavedStyleProfile }>(
         `${API_BASE_URL}/api/v1/hosovimo/styles/${activeStyle.id}/ideas/${idea.id}/status`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status }),
-        }
+        },
+        "Không cập nhật được trạng thái ý tưởng."
       );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.style) {
-          setSavedStyles((prev) => prev.map((s) => (s.id === data.style.id ? data.style : s)));
-        }
-        if (activeIdeaId === idea.id && status !== "fresh") {
-          setActiveIdeaId(null);
-          setActiveIdeaTitle("");
-        }
-        if (status === "dismissed") {
-          flashStyleNotice("Đã ẩn ý tưởng này & chặn vĩnh viễn không gợi ý lại.");
-        }
+      if (data.style) {
+        setSavedStyles((prev) => prev.map((s) => (s.id === data.style!.id ? data.style! : s)));
       }
-    } catch {
-      /* ignore */
+      if (activeIdeaId === idea.id && status !== "fresh") {
+        setActiveIdeaId(null);
+        setActiveIdeaTitle("");
+      }
+      if (status === "dismissed") {
+        flashStyleNotice("Đã ẩn ý tưởng này & chặn vĩnh viễn không gợi ý lại.");
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi cập nhật ý tưởng.");
     }
   };
 
@@ -615,24 +672,26 @@ export default function UniversalVideoStudioPage() {
     setErrorMsg(null);
     setIsGenerating(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/generate-script`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          topic,
-          style_profile_id: activeStyleId || undefined,
-          source_idea_id: activeIdeaId || undefined,
-          reference_url: referenceUrl.trim(),
-          reference_style: !activeStyleId ? refAnalysis || undefined : undefined,
-          voice_key: voiceKey,
-          frame_style: frameStyle,
-          fps,
-          brand_name: brandName.trim(),
-          location_preset: locationPreset,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Không tạo được kịch bản.");
+      const data = await apiJson<StudioEpisode>(
+        `${API_BASE_URL}/api/v1/hosovimo/generate-script`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic,
+            style_profile_id: activeStyleId || undefined,
+            source_idea_id: activeIdeaId || undefined,
+            reference_url: referenceUrl.trim(),
+            reference_style: !activeStyleId ? refAnalysis || undefined : undefined,
+            voice_key: voiceKey,
+            frame_style: frameStyle,
+            fps,
+            brand_name: brandName.trim(),
+            location_preset: locationPreset,
+          }),
+        },
+        "Không tạo được kịch bản."
+      );
       setActiveEp(data);
       if (data.reference_style && !activeStyleId) setRefAnalysis(data.reference_style);
       setActiveIdeaId(null);
@@ -649,12 +708,17 @@ export default function UniversalVideoStudioPage() {
 
   const openEpisode = async (id: string) => {
     setErrorMsg(null);
-    const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${id}`, { cache: "no-store" });
-    if (res.ok) {
-      const ep: StudioEpisode = await res.json();
+    try {
+      const ep = await apiJson<StudioEpisode>(
+        `${API_BASE_URL}/api/v1/hosovimo/episodes/${id}`,
+        { cache: "no-store" },
+        "Không mở được dự án."
+      );
       setActiveEp(ep);
       if (ep.fps && [30, 60, 120].includes(ep.fps)) setFps(ep.fps);
       setOpenSceneIdx(0);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Không mở được dự án.");
     }
   };
 
@@ -663,13 +727,15 @@ export default function UniversalVideoStudioPage() {
     if (!ep) return null;
     setIsSaving(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${ep.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(ep),
-      });
-      if (!res.ok) throw new Error("Lưu thất bại.");
-      const saved: StudioEpisode = await res.json();
+      const saved = await apiJson<StudioEpisode>(
+        `${API_BASE_URL}/api/v1/hosovimo/episodes/${ep.id}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(ep),
+        },
+        "Lưu thất bại."
+      );
       setActiveEp(saved);
       loadEpisodes();
       return saved;
@@ -684,41 +750,62 @@ export default function UniversalVideoStudioPage() {
   const handleRefreshThumb = async (overrideEp?: StudioEpisode) => {
     const target = overrideEp || activeEp;
     if (!target) return;
+    setErrorMsg(null);
     setIsUpdatingThumb(true);
     try {
-      await saveActiveEpisode(target);
-      const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${target.id}/preview-thumb`, {
-        method: "POST",
-      });
-      if (res.ok) setActiveEp(await res.json());
+      const saved = await saveActiveEpisode(target);
+      if (!saved) return;
+      const updated = await apiJson<StudioEpisode>(
+        `${API_BASE_URL}/api/v1/hosovimo/episodes/${saved.id}/preview-thumb`,
+        { method: "POST" },
+        "Không cập nhật được ảnh bìa."
+      );
+      setActiveEp(updated);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi cập nhật ảnh bìa.");
     } finally {
       setIsUpdatingThumb(false);
     }
   };
 
   const handleStartRender = async (force = false) => {
-    if (!activeEp) return;
+    if (!activeEp || isStartingRender) return;
     setErrorMsg(null);
-    const saved = await saveActiveEpisode(activeEp);
-    if (!saved) return;
-    const res = await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${saved.id}/render`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fps, force }),
-    });
-    if (res.ok) {
-      setActiveEp(await res.json());
+    setIsStartingRender(true);
+    try {
+      const saved = await saveActiveEpisode(activeEp);
+      if (!saved) return;
+      const queued = await apiJson<StudioEpisode>(
+        `${API_BASE_URL}/api/v1/hosovimo/episodes/${saved.id}/render`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fps, force }),
+        },
+        "Không thể bắt đầu xuất video."
+      );
+      setActiveEp(queued);
       loadEpisodes();
-    } else {
-      const d = await res.json().catch(() => ({}));
-      setErrorMsg(d.detail || "Không thể bắt đầu xuất video.");
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Không thể bắt đầu xuất video.");
+    } finally {
+      setIsStartingRender(false);
     }
   };
 
   const handleDeleteEpisode = async (id: string) => {
-    await fetch(`${API_BASE_URL}/api/v1/hosovimo/episodes/${id}`, { method: "DELETE" });
-    if (activeEp?.id === id) setActiveEp(null);
-    loadEpisodes();
+    setErrorMsg(null);
+    try {
+      await apiJson(
+        `${API_BASE_URL}/api/v1/hosovimo/episodes/${id}`,
+        { method: "DELETE" },
+        "Không xóa được dự án."
+      );
+      if (activeEp?.id === id) setActiveEp(null);
+      loadEpisodes();
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Lỗi xóa dự án.");
+    }
   };
 
   const copyText = (key: string, text: string) => {
@@ -1958,12 +2045,12 @@ export default function UniversalVideoStudioPage() {
                 {/* Export Button */}
                 <button
                   type="button"
-                  disabled={activeEp.status === "RENDERING"}
+                  disabled={activeEp.status === "RENDERING" || isStartingRender}
                   onClick={() => handleStartRender(false)}
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-[#22D3EE] to-[#06b6d4] hover:brightness-110 disabled:opacity-50 text-[#0B1018] font-extrabold text-sm shadow-lg shadow-cyan-500/20 transition"
                 >
                   <Film className="w-4 h-4" />
-                  {activeEp.status === "RENDERING"
+                  {activeEp.status === "RENDERING" || isStartingRender
                     ? "Đang xuất Video MP4..."
                     : activeEp.video_url
                     ? `Xuất lại Video MP4 (${fps} FPS)`

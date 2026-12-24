@@ -299,32 +299,71 @@ def test_viral_idea_deduplicator_and_anti_garbage_filter():
 
 
 def test_episode_update_preview_thumb_and_render_endpoints(tmp_path):
-    import asyncio
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
     from app.api.v1.endpoints import hosovimo as ep_api
+
+    app = FastAPI()
+    app.include_router(ep_api.router, prefix="/api/v1/hosovimo")
+    client = TestClient(app)
+
+    fake_script = {
+        "title": "Kịch bản test API",
+        "brand_name": "",
+        "episode_code": "",
+        "location_preset": "hanoi_center",
+        "topic": "Phân tích dòng tiền và lạm phát 2026 chi tiết",
+        "broll_query": "finance city",
+        "tiktok_caption": "Cap #test",
+        "pinned_comment": "Phe 1 hay 2?",
+        "voice_key": "north_male",
+        "theme_id": "amber_night",
+        "frame_style": "tiktok_frame",
+        "cover": {"line1": "TEST", "line2": "OK", "red_bar": "HỎI?", "bottom_ticker": "A · B", "props": ["gpu"]},
+        "scenes": [
+            {"id": 1, "template": "satellite_broll", "narration": "Cảnh 1 test"},
+            {"id": 2, "template": "dossier_card", "narration": "Cảnh 2 test"},
+            {"id": 3, "template": "crossroads_cta", "narration": "Cảnh 3 test"},
+        ],
+    }
 
     with patch.object(ep_api, "STORAGE_ROOT", tmp_path), \
          patch.object(ep_api, "EPISODES_DIR", tmp_path / "eps"), \
+         patch.object(ep_api, "STYLES_FILE", tmp_path / "styles.json"), \
+         patch.object(ep_api, "generate_hosovimo_script", return_value=dict(fake_script)), \
          patch.object(ep_api.celery_app, "send_task") as mock_send:
-        ep = ep_api._save_episode({
-            "id": "ep_smoke1",
-            "title": "Bản nháp cũ",
-            "status": "DRAFT",
-            "progress": 0,
-            "voice_key": "north_male",
-            "frame_style": "tiktok_frame",
-            "fps": 60,
-            "cover": {"line1": "TEST", "line2": "OK", "red_bar": "HỎI?", "bottom_ticker": "A · B", "props": ["gpu"]},
-            "scenes": [{"id": 1, "template": "dossier_card", "narration": "Test"}],
-        })
-        assert ep["id"] == "ep_smoke1"
+        # 1. Meta & styles CRUD
+        assert client.get("/api/v1/hosovimo/meta").status_code == 200
+        st_res = client.post("/api/v1/hosovimo/styles", json={"name": "Kênh Test", "default_fps": 60})
+        assert st_res.status_code == 200
+        st_id = st_res.json()["id"]
+        assert client.put(f"/api/v1/hosovimo/styles/{st_id}", json={"name": "Kênh Test 2", "default_fps": 120}).status_code == 200
+        assert len(client.get("/api/v1/hosovimo/styles").json()["styles"]) == 1
 
-        # Regression guard: PUT update_episode & POST preview_thumb must never raise NameError
-        updated = asyncio.run(ep_api.update_episode("ep_smoke1", {"title": "Bản nháp mới", "fps": 120}))
-        assert updated["title"] == "Bản nháp mới" and updated["fps"] == 120
+        # 2. Generate script -> GET -> PUT -> preview-thumb -> render -> DELETE
+        gen_res = client.post(
+            "/api/v1/hosovimo/generate-script",
+            json={"topic": "Phân tích dòng tiền và lạm phát 2026 chi tiết", "style_profile_id": st_id},
+        )
+        assert gen_res.status_code == 200
+        ep_id = gen_res.json()["id"]
 
-        thumbed = asyncio.run(ep_api.preview_thumb("ep_smoke1"))
-        assert thumbed.get("thumb_url") and (tmp_path / "hsvm_ep_smoke1_thumb.jpg").exists()
+        assert client.get(f"/api/v1/hosovimo/episodes/{ep_id}").status_code == 200
+        upd_res = client.put(f"/api/v1/hosovimo/episodes/{ep_id}", json={"title": "Bản nháp mới", "fps": 120})
+        assert upd_res.status_code == 200 and upd_res.json()["title"] == "Bản nháp mới"
 
-        queued = asyncio.run(ep_api.start_render("ep_smoke1", ep_api.RenderRequest(fps=60, force=False)))
-        assert queued["status"] == "RENDERING" and queued["progress"] == 3
+        th_res = client.post(f"/api/v1/hosovimo/episodes/{ep_id}/preview-thumb")
+        assert th_res.status_code == 200 and th_res.json().get("thumb_url")
+
+        rnd_res = client.post(f"/api/v1/hosovimo/episodes/{ep_id}/render", json={"fps": 60, "force": False})
+        assert rnd_res.status_code == 200 and rnd_res.json()["status"] == "RENDERING" and rnd_res.json()["fps"] == 60
         mock_send.assert_called_once()
+
+        # 3. Guard: <3 scenes must fail fast with 400
+        client.put(f"/api/v1/hosovimo/episodes/{ep_id}", json={"scenes": [{"id": 1, "narration": "only 1"}]})
+        bad_rnd = client.post(f"/api/v1/hosovimo/episodes/{ep_id}/render", json={"fps": 60, "force": True})
+        assert bad_rnd.status_code == 400
+
+        # 4. Cleanup DELETE endpoints
+        assert client.delete(f"/api/v1/hosovimo/episodes/{ep_id}").status_code == 200
+        assert client.delete(f"/api/v1/hosovimo/styles/{st_id}").status_code == 200
