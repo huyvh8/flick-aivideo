@@ -296,3 +296,35 @@ def test_viral_idea_deduplicator_and_anti_garbage_filter():
     assert len(ideas) == 1
     assert ideas[0]["title"] == research_backed["title"]
     assert ideas[0]["status"] == "fresh"
+
+
+def test_episode_update_preview_thumb_and_render_endpoints(tmp_path):
+    import asyncio
+    from app.api.v1.endpoints import hosovimo as ep_api
+
+    with patch.object(ep_api, "STORAGE_ROOT", tmp_path), \
+         patch.object(ep_api, "EPISODES_DIR", tmp_path / "eps"), \
+         patch.object(ep_api.celery_app, "send_task") as mock_send:
+        ep = ep_api._save_episode({
+            "id": "ep_smoke1",
+            "title": "Bản nháp cũ",
+            "status": "DRAFT",
+            "progress": 0,
+            "voice_key": "north_male",
+            "frame_style": "tiktok_frame",
+            "fps": 60,
+            "cover": {"line1": "TEST", "line2": "OK", "red_bar": "HỎI?", "bottom_ticker": "A · B", "props": ["gpu"]},
+            "scenes": [{"id": 1, "template": "dossier_card", "narration": "Test"}],
+        })
+        assert ep["id"] == "ep_smoke1"
+
+        # Regression guard: PUT update_episode & POST preview_thumb must never raise NameError
+        updated = asyncio.run(ep_api.update_episode("ep_smoke1", {"title": "Bản nháp mới", "fps": 120}))
+        assert updated["title"] == "Bản nháp mới" and updated["fps"] == 120
+
+        thumbed = asyncio.run(ep_api.preview_thumb("ep_smoke1"))
+        assert thumbed.get("thumb_url") and (tmp_path / "hsvm_ep_smoke1_thumb.jpg").exists()
+
+        queued = asyncio.run(ep_api.start_render("ep_smoke1", ep_api.RenderRequest(fps=60, force=False)))
+        assert queued["status"] == "RENDERING" and queued["progress"] == 3
+        mock_send.assert_called_once()

@@ -606,19 +606,7 @@ async def update_episode(ep_id: str, payload: Dict[str, Any]):
     for k in allowed:
         if k in payload:
             ep[k] = payload[k]
-    saved_ep = _save_episode(ep)
-    if style_prof:
-        try:
-            _mark_matching_ideas_used(
-                style_id=style_prof["id"],
-                ep_id=ep_id,
-                ep_title=str(saved_ep.get("title") or ""),
-                ep_topic=req.topic.strip(),
-                source_idea_id=req.source_idea_id,
-            )
-        except Exception:
-            pass
-    return saved_ep
+    return _save_episode(ep)
 
 
 @router.post("/episodes/{ep_id}/preview-thumb")
@@ -627,19 +615,7 @@ async def preview_thumb(ep_id: str):
     thumb_path = STORAGE_ROOT / f"hsvm_{ep_id}_thumb.jpg"
     render_cover_thumbnail(ep, thumb_path)
     ep["thumb_url"] = settings.asset_url(f"/api/v1/assets/images/{thumb_path.name}?v={int(time.time())}")
-    saved_ep = _save_episode(ep)
-    if style_prof:
-        try:
-            _mark_matching_ideas_used(
-                style_id=style_prof["id"],
-                ep_id=ep_id,
-                ep_title=str(saved_ep.get("title") or ""),
-                ep_topic=req.topic.strip(),
-                source_idea_id=req.source_idea_id,
-            )
-        except Exception:
-            pass
-    return saved_ep
+    return _save_episode(ep)
 
 
 @router.post("/episodes/{ep_id}/render")
