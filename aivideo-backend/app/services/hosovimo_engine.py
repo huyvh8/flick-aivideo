@@ -1194,7 +1194,9 @@ def _compute_scene_beat_times(
     for w in scene_words:
         fw = _vi_fold(str(w.get("text") or ""))
         if fw:
-            folded_words.append((fw, max(0.0, float(w.get("start", scene_start)) - scene_start)))
+            lt_w = max(0.0, float(w.get("start", scene_start)) - scene_start)
+            for sub_tok in fw.split():
+                folded_words.append((sub_tok, lt_w))
 
     def _find_spoken_t(phrases: Sequence[str], fallback_t: float) -> float:
         if not folded_words:
