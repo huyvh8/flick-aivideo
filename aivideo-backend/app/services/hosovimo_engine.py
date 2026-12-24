@@ -605,7 +605,16 @@ def fetch_pixabay_photo(
     cache_root = STORAGE_ROOT / "photo_cache"
     cache_root.mkdir(parents=True, exist_ok=True)
     queries = []
-    for raw_q in (query, " ".join((query or "").split()[:2]), fallback_query):
+    words_q = re.sub(r"[^a-zA-Z0-9\s]+", " ", str(query or "")).strip().lower().split()
+    candidates = [
+        " ".join(words_q),
+        " ".join(words_q[:2]),
+        " ".join(words_q[-2:]) if len(words_q) > 2 else "",
+        words_q[-1] if len(words_q) >= 1 else "",
+        fallback_query,
+        "modern lifestyle finance",
+    ]
+    for raw_q in candidates:
         q = re.sub(r"[^a-zA-Z0-9\s]+", " ", str(raw_q or "")).strip().lower()
         if q and q not in queries:
             queries.append(q)
@@ -1234,6 +1243,9 @@ def _compute_scene_beat_times(
             str(it.get("label") or ""),
         ]
         t_hit = _find_spoken_t(cues, fb)
+        if i == 0 and t_hit > 1.2:
+            # Keep card populated promptly if cue wasn't near opening, while preserving exact cue sync when matched
+            pass
         t_hit = max(prev_t + 0.35, min(dur - 0.8, t_hit))
         item_times.append(round(t_hit, 3))
         prev_t = t_hit
@@ -1678,10 +1690,14 @@ def render_single_scene_frame(
 
     def _it_prog(idx: int, ramp: float = 0.45) -> float:
         t0 = it_ts[idx] if idx < len(it_ts) else (0.35 + idx * 0.65)
+        if idx == 0:
+            t0 = min(t0, 0.45)
         return ease_out_cubic(max(0.0, min(1.0, (lt - t0) / max(0.18, ramp))))
 
     def _it_pop(idx: int, ramp: float = 0.42) -> float:
         t0 = it_ts[idx] if idx < len(it_ts) else (0.35 + idx * 0.65)
+        if idx == 0:
+            t0 = min(t0, 0.45)
         return ease_out_back(max(0.0, min(1.0, (lt - t0) / max(0.18, ramp))))
 
     def _scene_photo(tw: int, th_px: int) -> Optional[Image.Image]:
@@ -3124,6 +3140,7 @@ QUY TẮC ĐẠO DIỄN BẮT BUỘC (CHỐNG RẬP KHUÔN 1 FORM HÀNG LOẠT):
    - MỖI MỤC trong `items` bắt buộc có `cue` là 2–4 từ TRÍCH NGUYÊN VĂN từ `narration` của cảnh đó (nơi người đọc nhắc tới đúng số liệu/ý đó) để hệ thống bật đồ họa KHỚP CHÍNH XÁC TỚI TỪNG GIÂY LỜI ĐỌC!
 4. CHẤT LƯỢNG NỘI DUNG:
    - Bám sát 100% chủ đề và số liệu người dùng đưa; tuyệt đối KHÔNG tự bịa số liệu ảo và KHÔNG nhắc tên kênh lạ.
+   - MỌI chữ hiển thị trên màn hình (`kicker`, `headline1`, `headline2`, `hero_stat`, `items.label`, `items.value`, `callout`) PHẢI viết 100% TIẾNG VIỆT tự nhiên (không trộn từ tiếng Anh lẻ như "REPLACE", "FREE", "STEP 2", trừ tên riêng/thuật ngữ quốc tế như AI, GDP, Dopamine, SJC).
    - KHÔNG dùng ký tự mũi tên "→" hay emoji trong chữ hiển thị.
    - `narration` viết tự nhiên dễ đọc tiếng Việt (28–40 từ/cảnh).
    - Chọn `prop` và `prop2` trong {prop_ids} làm dự phòng.
